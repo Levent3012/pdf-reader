@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="Lebensphasen">
 <meta name="theme-color" content="#2e4a46">
 <title>Kreuzmich Lebensphasen</title>
+<script>(function(){try{var q=location.search,t=null;if(/[?&](dark|dunkel)=1/.test(q))t='dark';else if(/[?&](light|hell)=1/.test(q))t='light';else t=localStorage.getItem('kmTheme');if(t){document.documentElement.setAttribute('data-theme',t);localStorage.setItem('kmTheme',t);}}catch(e){}})();</script>
 <style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0}[hidden]{display:none!important}img{max-width:100%}</style>
 </head><body>
 
@@ -577,7 +578,8 @@ $('fachBar').onclick = e => { const b = e.target.closest('button[data-f]'); if(b
 $('kBar').onclick = e => { const b = e.target.closest('button[data-k]'); if(!b) return; selectSet(fach, b.dataset.k==='alle'?'alle':+b.dataset.k); };
 $('dots').onclick = e => { const b = e.target.closest('.dot'); if(!b) return; idx = +b.dataset.i; render(); };
 $('bPrev').onclick = () => go(-1);
-$('bNextQ').onclick = () => go(1);
+$('bNextQ').onclick = () => { if(!answered && !demo && cur()){ reveal(false); return; } go(1); };
+setInterval(() => { const b=$('bNextQ'); if(!b) return; const t=(!answered && !demo) ? 'Lösung ▸' : 'Vor ▸'; if(b.textContent!==t) b.textContent=t; }, 250);
 
 let armed = false, armT = null;
 $('btnReset').onclick = () => {
@@ -872,4 +874,6 @@ drawBars(); render();
 })();
 </script>
 
+<button id="kmThemeBtn" type="button" aria-label="Hell/Dunkel umschalten" style="position:fixed;left:12px;bottom:12px;z-index:99999;width:44px;height:44px;border-radius:22px;border:1px solid var(--edge);background:var(--panel);color:var(--ink);font-size:20px;cursor:pointer;opacity:.85">◐</button>
+<script>(function(){var b=document.getElementById('kmThemeBtn');if(!b)return;b.addEventListener('click',function(){var r=document.documentElement,cur=r.getAttribute('data-theme');if(!cur)cur=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';var n=cur==='dark'?'light':'dark';r.setAttribute('data-theme',n);try{localStorage.setItem('kmTheme',n)}catch(e){}});})();</script>
 </body></html>
