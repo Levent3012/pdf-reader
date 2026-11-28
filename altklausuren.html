@@ -184,6 +184,7 @@ body.run .opts{gap:5px}
 #fab{display:none}
 body.run #fab{display:flex;position:fixed;z-index:30;right:max(14px,env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));align-items:center;gap:10px}
 #dGear{width:46px;height:46px;border-radius:50%;border:1px solid var(--edge);background:var(--panel);color:var(--ink);font-size:20px;line-height:1;box-shadow:0 3px 12px rgba(0,0,0,.18);cursor:pointer}
+body.run #fab #dPrev{width:54px;height:54px;border-radius:27px;border:1px solid var(--edge);background:var(--panel);color:var(--ink);font-size:22px;font-weight:700;box-shadow:0 4px 16px rgba(0,0,0,.28);cursor:pointer}
 body.run #fab #dNext{min-height:54px;padding:0 22px;border-radius:27px;font-size:16px;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.28);max-width:62vw}
 body.run #demoBox{display:none}
 body.run.cfg #demoBox{display:flex;position:fixed;z-index:29;right:max(14px,env(safe-area-inset-right,0px));bottom:calc(84px + env(safe-area-inset-bottom,0px));
@@ -641,9 +642,10 @@ function fabOn(){
   let fab = $('fab');
   if(!fab){
     fab = document.createElement('div'); fab.id = 'fab';
-    fab.innerHTML = '<button id="dGear" type="button" aria-label="Takt und Pause">⚙︎</button>';
+    fab.innerHTML = '<button id="dGear" type="button" aria-label="Takt und Pause">⚙︎</button><button id="dPrev" type="button" aria-label="Zurück">◂</button>';
     document.body.appendChild(fab);
     $('dGear').onclick = () => document.body.classList.toggle('cfg');
+    $('dPrev').onclick = () => { clearTimeout(timer); try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){} go(-1); label(); schedule(); };
   }
   home = {p: NB().parentNode, n: NB().nextSibling};
   fab.appendChild(NB());
