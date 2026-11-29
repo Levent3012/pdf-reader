@@ -74,10 +74,10 @@ p.trap{background:var(--trap);border-left:4px solid var(--trapb);border-radius:6
     const k = await key(u.text);
     if(my !== tok) return;
     if(queue[0]) key(queue[0].text).then(k2 => { if(k2){ warm.src = 'audio/' + k2 + '.mp3'; } });
-    const skip = () => { if(my !== tok) return; u.onstart && u.onstart({}); u.onend && u.onend({}); next(); };
+    const skip = () => { if(my !== tok) return; u.onstart && u.onstart({}); u.onend && u.onend({}); if(my === tok) next(); };
     if(!k) return skip();
     el.onplaying = () => { if(my === tok && !u._s){ u._s = 1; u.onstart && u.onstart({}); } };
-    el.onended = () => { if(my !== tok) return; u.onend && u.onend({}); next(); };
+    el.onended = () => { if(my !== tok) return; u.onend && u.onend({}); if(my === tok) next(); };
     el.onerror = () => { console.warn('Audio fehlt:', k, u.text); skip(); };
     el.src = 'audio/' + k + '.mp3';
     el.playbackRate = RATE(u.rate);
