@@ -24,8 +24,8 @@ var cache=new Map(),order=[],q=[],busy=false;
 function synth(text,prio){var c=cache.get(text);if(c)return c.p;
   var o={};o.p=new Promise(function(r,j){o.r=r;o.j=j});o.text=text;cache.set(text,o);order.push(text);
   while(order.length>40){var old=order.shift(),x=cache.get(old);if(x&&x.url)URL.revokeObjectURL(x.url);cache.delete(old)}
-  prio?q.unshift(o):q.push(o);pump();return o.p}
-function bump(text){var i=q.findIndex(function(o){return o.text===text});if(i>0){var o=q.splice(i,1)[0];q.unshift(o)}}
+  o.prio=!!prio;prio?q.unshift(o):q.push(o);pump();return o.p}
+function bump(text){q.forEach(function(o){o.prio=false});var i=q.findIndex(function(o){return o.text===text});if(i>=0){var o=q.splice(i,1)[0];o.prio=true;q.unshift(o)}}
 function pump(){if(busy||!q.length)return;busy=true;var o=q.shift();
   getSess().then(function(s){return s.predict(o.text)}).then(function(b){o.url=URL.createObjectURL(b);o.r(o.url)},function(e){cache.delete(o.text);o.j(e)})
   .then(function(){busy=false;pump()})}
@@ -35,7 +35,14 @@ function unlock(){if(unlocked)return;unlocked=true;try{audio.src='data:audio/wav
 var cur=null;
 function Utt(t){this.text=t||'';this.lang='de-DE';this.rate=1;this.onend=null;this.onerror=null;this.onboundary=null;this.onstart=null}
 function finish(u,err){if(cur!==u)return;cur=null;audio.onended=audio.onerror=null;var f=err?(u.onerror||u.onend):u.onend;if(f)try{f({utterance:u})}catch(e){}}
-function prefetch(){try{if(typeof segs==='undefined'||typeof st==='undefined')return;for(var i=1;i<=3;i++){var g=segs[st.k+i];if(g&&g.say)synth(cleanT(g.say),false)}}catch(e){}}
+function prefetch(){try{if(typeof segs==='undefined'||typeof st==='undefined')return;
+  var want=[],k=st.k,add=function(g){if(g&&g.say){var t=cleanT(g.say);if(want.indexOf(t)<0)want.push(t)}};
+  add(segs[k+1]);var curPh=segs[k]&&segs[k].ph||0;
+  for(var i=k+1;i<segs.length;i++)if(segs[i].ph===curPh+1){add(segs[i]);break}
+  for(var i=k+2;i<segs.length;i++)add(segs[i]);
+  q=q.filter(function(o){if(o.prio||want.indexOf(o.text)>=0)return true;cache.delete(o.text);return false});
+  want.forEach(function(t){synth(t,false)});
+  q.sort(function(a,b){return (b.prio?1:0)-(a.prio?1:0)||want.indexOf(a.text)-want.indexOf(b.text)})}catch(e){}}
 function cleanT(t){return String(t).replace(/\s+/g,' ').trim()}
 var SS={speaking:false,pending:false,paused:false,onvoiceschanged:null,
   getVoices:function(){return[{name:'Piper '+VOICE,lang:'de-DE',default:true,localService:true,voiceURI:VOICE}]},
