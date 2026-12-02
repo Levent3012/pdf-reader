@@ -21,6 +21,7 @@ body.hidectl #ctl,body.hidectl #top{opacity:.08}
 #ctl .more{display:none}body.showmore #ctl{flex-wrap:wrap!important;justify-content:center!important}body.showmore #ctl .more{display:inline-block}
 @media(min-width:600px){#ctl{justify-content:center!important}}
 #spd.more{align-self:center;color:#9ab;min-width:40px;text-align:center}
+#card.swU{animation:swU .32s ease}#card.swD{animation:swD .32s ease}@keyframes swU{0%{transform:translateY(60%);opacity:0}100%{transform:none;opacity:1}}@keyframes swD{0%{transform:translateY(-60%);opacity:0}100%{transform:none;opacity:1}}
 </style></head><body>
 <div id="wrap">
  <div id="top"><span id="fach"></span><span id="pos"></span></div>
@@ -80,6 +81,7 @@ function back(){let g=0;do{if(st.k>0)st.k--;else{st.i=(st.i-1+D.length)%D.length
 function toQ(d){st.i=(st.i+d+D.length)%D.length;st.k=0;build();while(segs[st.k].mute&&st.k<segs.length-1)st.k++;play();}
 function start(){run=true;$('play').textContent='❚❚';$('play').classList.add('on');play()}
 function stop(){run=false;halt();$('play').textContent='▶';$('play').classList.remove('on');paint()}
+let _unl=0;const unlockTTS=()=>{if(_unl)return;_unl=1;try{if(window.speechSynthesis&&!window.__piperVoice){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}}catch(e){}};['touchend','click','keydown'].forEach(ev=>addEventListener(ev,unlockTTS,{capture:true}));
 let lastTap=0;const once=f=>e=>{const n=Date.now();if(n-lastTap<300)return;lastTap=n;f(e)};
 function hint(s,side){const h=$('hint');h.textContent=s;h.className=side+' on';clearTimeout(h._t);h._t=setTimeout(()=>h.className=side,350)}
 let _lt=0,_lx=0,_ly=0;
@@ -97,6 +99,15 @@ $('wrap').onclick=e=>{if(e.target.closest('#ctl'))return;const n=Date.now();
  if(!t&&e.target.closest('#q')){t=el(segs.findIndex(g=>g.ph===0&&!/^Achtung|^Bild/.test(g.say)))}
  if(t){const n=+t.dataset.n,cph=segs[st.k].ph;if(st.l||segs[n].ph<=cph||(cph>=1&&segs[n].ph===2)){hint('●',x<W/2?'l':'r');st.k=n;play();return}}
  if(x<W/2){hint('◀','l');back()}else{hint('▶','r');fwd(false)}});
+
+(()=>{let y0=0,x0=0,t0=0,top0=0;const C=$('card');
+ addEventListener('touchstart',e=>{if(e.touches.length!==1||(e.target.closest&&e.target.closest('#ctl')))return;y0=e.touches[0].clientY;x0=e.touches[0].clientX;t0=Date.now();top0=C.scrollTop},{passive:true});
+ addEventListener('touchend',e=>{if(!t0)return;const t=e.changedTouches[0],dy=t.clientY-y0,dx=t.clientX-x0,dt=Date.now()-t0;t0=0;
+  if(dt>600||Math.abs(dy)<70||Math.abs(dy)<2*Math.abs(dx))return;
+  const canDown=C.scrollHeight-C.clientHeight>4;
+  if(dy<0){if(canDown&&top0+C.clientHeight<C.scrollHeight-4)return;lastTap=Date.now();toQ(1);C.scrollTop=0;C.classList.remove('swU','swD');void C.offsetWidth;C.classList.add('swU')}
+  else{if(canDown&&top0>4)return;lastTap=Date.now();toQ(-1);C.scrollTop=0;C.classList.remove('swU','swD');void C.offsetWidth;C.classList.add('swD')}},{passive:true});
+ C.addEventListener('animationend',()=>C.classList.remove('swU','swD'));})();
 $('play').onclick=once(()=>run?stop():start());
 $('prev').onclick=once(()=>{const f=segs.findIndex(g=>!g.mute);if(st.k>f){st.k=f;play()}else toQ(-1)});$('next').onclick=once(()=>toQ(1));
 $('ebtn').onclick=once(()=>{const cur=segs[st.k];if(cur&&cur.ph===2&&st.e){st.e=false;build();st.k=Math.min(st.k,segs.length-1);paint();play();return}
