@@ -49,7 +49,7 @@ function build(){const x=D[st.i];segs=[];let n=0;const S=(txt,ph,say,off,mute)=>
  $('q').innerHTML=sent(x.q).map(s=>S(s,0)).join(' ');
  $('ops').innerHTML=x.op.map(o=>'<div class="'+(x.c.includes(o[0])?'ok':'')+'"><b>'+o[0]+'</b>'+S(o[1],0,o[0]+': '+o[1],o[0].length+2,1)+'</div>').join('');
  $('a').innerHTML=x.sa.map(s=>S(s,1)).join('');
- const showE=(st.e||st.l)&&x.e;$('ex').innerHTML=showE?'💡 '+sent(x.e).map((s,j)=>S(s,2,j?s:(s.startsWith('Claude: ')?'Erklärung: '+s.slice(8):'Erklärung: '+s),j?0:(s.startsWith('Claude: ')?3:11),1)).join(' '):'';
+ const showE=(st.e||st.l)&&x.e;$('ex').innerHTML=showE?'💡 '+sent(x.e).map((s,j)=>S(s,2,j?s:(s.startsWith('Claude: ')?'Erklärung: '+s.slice(8):'Erklärung: '+s),j?0:(s.startsWith('Claude: ')?3:11),!st.e)).join(' '):'';
  const ot=x.op.map(o=>o[1]).join(' '),L=x.q.length+ot.length+(showE?x.e.length:0),fs=L>900?0.5:L>600?0.6:L>400?0.7:L>250?0.82:1;
  $('q').style.fontSize='calc('+fs+'*calc(var(--z,1)*clamp(22px,4.2vw,40px)))';$('ops').style.fontSize=$('a').style.fontSize=$('ex').style.fontSize='calc('+(fs*0.82)+'*calc(var(--z,1)*clamp(22px,4.2vw,40px)))';
  $('jump').value=fachs.filter(f=>f[1]<=st.i).pop()[1];
