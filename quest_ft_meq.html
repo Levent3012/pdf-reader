@@ -1,0 +1,733 @@
+<!DOCTYPE html><html lang="de"><head><script>(function(){
+var VOICES={thorsten:'de_DE-thorsten-low',kerstin:'de_DE-kerstin-low',ramona:'de_DE-ramona-low',thorsten_m:'de_DE-thorsten-medium'};
+var qs=location.search,m=qs.match(/[?&]stimme=(\w+)/);
+var VOICE=VOICES[(m&&m[1])||localStorage.getItem('piper-voice')||'kerstin']||VOICES.kerstin;
+var ORT='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/';
+window.__loadOrt=function(){return new Promise(function(res,rej){
+  if(window.ort)return res(window.ort);
+  var s=document.createElement('script');s.src=ORT+'ort.wasm.min.js';
+  s.onload=function(){window.ort?res(window.ort):rej(new Error('ort fehlt'))};
+  s.onerror=function(){rej(new Error('ORT nicht ladbar'))};document.head.appendChild(s)})};
+var bar;function badge(t,keep){if(!bar){bar=document.createElement('div');bar.style.cssText='position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:99;background:#222;color:#ffd54a;padding:6px 12px;border-radius:14px;font:15px system-ui;max-width:92vw;text-align:center';document.body.appendChild(bar)}
+  bar.textContent=t;bar.style.display=t?'block':'none';clearTimeout(bar._t);if(t&&!keep)bar._t=setTimeout(function(){bar.style.display='none'},2500)}
+var sessP=null,sess=null;
+function getSess(){if(sessP)return sessP;
+  badge('🎙 Stimme wird geladen …',1);
+  sessP=Promise.resolve(window.PiperLib).then(function(lib){if(!lib)throw new Error('Bibliothek fehlt');
+    return lib.TtsSession.create({voiceId:VOICE,wasmPaths:{onnxWasm:ORT,piperData:lib.WASM_BASE+'.data',piperWasm:lib.WASM_BASE+'.wasm'},
+      progress:function(p){if(p&&p.total)badge('🎙 Stimme lädt (einmalig): '+Math.round(100*p.loaded/p.total)+' %',1)}})})
+  .then(function(s){sess=s;badge('✅ Stimme bereit');return s})
+  .catch(function(e){badge('❌ Stimme: '+(e&&e.message||e),1);sessP=null;throw e});
+  return sessP}
+// serialisierte Inferenz mit Vorrang fürs Aktuelle
+var cache=new Map(),order=[],q=[],busy=false;
+function synth(text,prio){var c=cache.get(text);if(c)return c.p;
+  var o={};o.p=new Promise(function(r,j){o.r=r;o.j=j});o.text=text;cache.set(text,o);order.push(text);
+  while(order.length>40){var old=order.shift(),x=cache.get(old);if(x&&x.url)URL.revokeObjectURL(x.url);cache.delete(old)}
+  prio?q.unshift(o):q.push(o);pump();return o.p}
+function bump(text){var i=q.findIndex(function(o){return o.text===text});if(i>0){var o=q.splice(i,1)[0];q.unshift(o)}}
+function pump(){if(busy||!q.length)return;busy=true;var o=q.shift();
+  getSess().then(function(s){return s.predict(o.text)}).then(function(b){o.url=URL.createObjectURL(b);o.r(o.url)},function(e){cache.delete(o.text);o.j(e)})
+  .then(function(){busy=false;pump()})}
+var audio=new Audio();audio.preload='auto';var unlocked=false;
+function unlock(){if(unlocked)return;unlocked=true;try{audio.src='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';var p=audio.play();p&&p.catch(function(){})}catch(e){}getSess().catch(function(){})}
+['pointerdown','touchstart','keydown','click'].forEach(function(ev){addEventListener(ev,unlock,{capture:true,once:false,passive:true})});
+var cur=null;
+function Utt(t){this.text=t||'';this.lang='de-DE';this.rate=1;this.onend=null;this.onerror=null;this.onboundary=null;this.onstart=null}
+function finish(u,err){if(cur!==u)return;cur=null;audio.onended=audio.onerror=null;var f=err?(u.onerror||u.onend):u.onend;if(f)try{f({utterance:u})}catch(e){}}
+function prefetch(){try{if(typeof segs==='undefined'||typeof st==='undefined')return;for(var i=1;i<=3;i++){var g=segs[st.k+i];if(g&&g.say)synth(cleanT(g.say),false)}}catch(e){}}
+function cleanT(t){return String(t).replace(/\s+/g,' ').trim()}
+var SS={speaking:false,pending:false,paused:false,onvoiceschanged:null,
+  getVoices:function(){return[{name:'Piper '+VOICE,lang:'de-DE',default:true,localService:true,voiceURI:VOICE}]},
+  speak:function(u){var t=cleanT(u.text);cur=u;SS.speaking=true;
+    if(!t||!/[\wÄÖÜäöüß0-9]/.test(t)){setTimeout(function(){finish(u)},0);return}
+    bump(t);synth(t,true).then(function(url){if(cur!==u)return;audio.onended=function(){SS.speaking=false;finish(u)};audio.onerror=function(){finish(u,1)};
+      audio.src=url;audio.playbackRate=Math.max(.5,Math.min(3,u.rate||1));audio.preservesPitch=true;
+      var p=audio.play();if(p)p.catch(function(e){badge('▶ Einmal tippen, um Ton zu erlauben',1);finish(u,1)});if(u.onstart)try{u.onstart({})}catch(e){}
+      prefetch()},function(e){if(cur!==u)return;setTimeout(function(){finish(u)},Math.max(800,t.length*55/(u.rate||1)))});
+    prefetch()},
+  cancel:function(){var u=cur;cur=null;SS.speaking=false;try{audio.pause()}catch(e){}audio.onended=audio.onerror=null},
+  pause:function(){audio.pause()},resume:function(){audio.play()},addEventListener:function(){},removeEventListener:function(){}};
+try{Object.defineProperty(window,'speechSynthesis',{value:SS,configurable:true,writable:true})}catch(e){window.speechSynthesis=SS}
+try{Object.defineProperty(window,'SpeechSynthesisUtterance',{value:Utt,configurable:true,writable:true})}catch(e){window.SpeechSynthesisUtterance=Utt}
+window.__piperVoice=function(k){localStorage.setItem('piper-voice',k);location.reload()};
+})();
+</script><script>(function(){
+var __defProp = Object.defineProperty;
+var __typeError = (msg) => {
+  throw TypeError(msg);
+};
+var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
+var __accessCheck = (obj, member, msg) => member.has(obj) || __typeError("Cannot " + msg);
+var __privateGet = (obj, member, getter) => (__accessCheck(obj, member, "read from private field"), getter ? getter.call(obj) : member.get(obj));
+var __privateAdd = (obj, member, value) => member.has(obj) ? __typeError("Cannot add the same private member more than once") : member instanceof WeakSet ? member.add(obj) : member.set(obj, value);
+var __privateSet = (obj, member, value, setter) => (__accessCheck(obj, member, "write to private field"), setter ? setter.call(obj, value) : member.set(obj, value), value);
+var __privateMethod = (obj, member, method) => (__accessCheck(obj, member, "access private method"), method);
+var _createPiperPhonemize, _modelConfig, _ort, _ortSession, _progressCallback, _wasmPaths, _logger, _TtsSession_instances, predictChunk_fn;
+const HF_BASE = "https://huggingface.co/diffusionstudio/piper-voices/resolve/main";
+const ONNX_BASE = "https://cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.18.0/";
+const WASM_BASE = "https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize";
+const PATH_MAP = {
+  "ar_JO-kareem-low": "ar/ar_JO/kareem/low/ar_JO-kareem-low.onnx",
+  "ar_JO-kareem-medium": "ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx",
+  "ca_ES-upc_ona-medium": "ca/ca_ES/upc_ona/medium/ca_ES-upc_ona-medium.onnx",
+  "ca_ES-upc_ona-x_low": "ca/ca_ES/upc_ona/x_low/ca_ES-upc_ona-x_low.onnx",
+  "ca_ES-upc_pau-x_low": "ca/ca_ES/upc_pau/x_low/ca_ES-upc_pau-x_low.onnx",
+  "cs_CZ-jirka-low": "cs/cs_CZ/jirka/low/cs_CZ-jirka-low.onnx",
+  "cs_CZ-jirka-medium": "cs/cs_CZ/jirka/medium/cs_CZ-jirka-medium.onnx",
+  "da_DK-talesyntese-medium": "da/da_DK/talesyntese/medium/da_DK-talesyntese-medium.onnx",
+  "de_DE-eva_k-x_low": "de/de_DE/eva_k/x_low/de_DE-eva_k-x_low.onnx",
+  "de_DE-karlsson-low": "de/de_DE/karlsson/low/de_DE-karlsson-low.onnx",
+  "de_DE-kerstin-low": "de/de_DE/kerstin/low/de_DE-kerstin-low.onnx",
+  "de_DE-mls-medium": "de/de_DE/mls/medium/de_DE-mls-medium.onnx",
+  "de_DE-pavoque-low": "de/de_DE/pavoque/low/de_DE-pavoque-low.onnx",
+  "de_DE-ramona-low": "de/de_DE/ramona/low/de_DE-ramona-low.onnx",
+  "de_DE-thorsten-high": "de/de_DE/thorsten/high/de_DE-thorsten-high.onnx",
+  "de_DE-thorsten-low": "de/de_DE/thorsten/low/de_DE-thorsten-low.onnx",
+  "de_DE-thorsten-medium": "de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx",
+  "de_DE-thorsten_emotional-medium": "de/de_DE/thorsten_emotional/medium/de_DE-thorsten_emotional-medium.onnx",
+  "el_GR-rapunzelina-low": "el/el_GR/rapunzelina/low/el_GR-rapunzelina-low.onnx",
+  "en_GB-alan-low": "en/en_GB/alan/low/en_GB-alan-low.onnx",
+  "en_GB-alan-medium": "en/en_GB/alan/medium/en_GB-alan-medium.onnx",
+  "en_GB-alba-medium": "en/en_GB/alba/medium/en_GB-alba-medium.onnx",
+  "en_GB-aru-medium": "en/en_GB/aru/medium/en_GB-aru-medium.onnx",
+  "en_GB-cori-high": "en/en_GB/cori/high/en_GB-cori-high.onnx",
+  "en_GB-cori-medium": "en/en_GB/cori/medium/en_GB-cori-medium.onnx",
+  "en_GB-jenny_dioco-medium": "en/en_GB/jenny_dioco/medium/en_GB-jenny_dioco-medium.onnx",
+  "en_GB-northern_english_male-medium": "en/en_GB/northern_english_male/medium/en_GB-northern_english_male-medium.onnx",
+  "en_GB-semaine-medium": "en/en_GB/semaine/medium/en_GB-semaine-medium.onnx",
+  "en_GB-southern_english_female-low": "en/en_GB/southern_english_female/low/en_GB-southern_english_female-low.onnx",
+  "en_GB-vctk-medium": "en/en_GB/vctk/medium/en_GB-vctk-medium.onnx",
+  "en_US-amy-low": "en/en_US/amy/low/en_US-amy-low.onnx",
+  "en_US-amy-medium": "en/en_US/amy/medium/en_US-amy-medium.onnx",
+  "en_US-arctic-medium": "en/en_US/arctic/medium/en_US-arctic-medium.onnx",
+  "en_US-danny-low": "en/en_US/danny/low/en_US-danny-low.onnx",
+  "en_US-hfc_female-medium": "en/en_US/hfc_female/medium/en_US-hfc_female-medium.onnx",
+  "en_US-hfc_male-medium": "en/en_US/hfc_male/medium/en_US-hfc_male-medium.onnx",
+  "en_US-joe-medium": "en/en_US/joe/medium/en_US-joe-medium.onnx",
+  "en_US-kathleen-low": "en/en_US/kathleen/low/en_US-kathleen-low.onnx",
+  "en_US-kristin-medium": "en/en_US/kristin/medium/en_US-kristin-medium.onnx",
+  "en_US-kusal-medium": "en/en_US/kusal/medium/en_US-kusal-medium.onnx",
+  "en_US-l2arctic-medium": "en/en_US/l2arctic/medium/en_US-l2arctic-medium.onnx",
+  "en_US-lessac-high": "en/en_US/lessac/high/en_US-lessac-high.onnx",
+  "en_US-lessac-low": "en/en_US/lessac/low/en_US-lessac-low.onnx",
+  "en_US-lessac-medium": "en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+  "en_US-libritts-high": "en/en_US/libritts/high/en_US-libritts-high.onnx",
+  "en_US-libritts_r-medium": "en/en_US/libritts_r/medium/en_US-libritts_r-medium.onnx",
+  "en_US-ljspeech-high": "en/en_US/ljspeech/high/en_US-ljspeech-high.onnx",
+  "en_US-ljspeech-medium": "en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx",
+  "en_US-ryan-high": "en/en_US/ryan/high/en_US-ryan-high.onnx",
+  "en_US-ryan-low": "en/en_US/ryan/low/en_US-ryan-low.onnx",
+  "en_US-ryan-medium": "en/en_US/ryan/medium/en_US-ryan-medium.onnx",
+  "es_ES-carlfm-x_low": "es/es_ES/carlfm/x_low/es_ES-carlfm-x_low.onnx",
+  "es_ES-davefx-medium": "es/es_ES/davefx/medium/es_ES-davefx-medium.onnx",
+  "es_ES-mls_10246-low": "es/es_ES/mls_10246/low/es_ES-mls_10246-low.onnx",
+  "es_ES-mls_9972-low": "es/es_ES/mls_9972/low/es_ES-mls_9972-low.onnx",
+  "es_ES-sharvard-medium": "es/es_ES/sharvard/medium/es_ES-sharvard-medium.onnx",
+  "es_MX-ald-medium": "es/es_MX/ald/medium/es_MX-ald-medium.onnx",
+  "es_MX-claude-high": "es/es_MX/claude/high/es_MX-claude-high.onnx",
+  "fa_IR-amir-medium": "fa/fa_IR/amir/medium/fa_IR-amir-medium.onnx",
+  "fa_IR-gyro-medium": "fa/fa_IR/gyro/medium/fa_IR-gyro-medium.onnx",
+  "fi_FI-harri-low": "fi/fi_FI/harri/low/fi_FI-harri-low.onnx",
+  "fi_FI-harri-medium": "fi/fi_FI/harri/medium/fi_FI-harri-medium.onnx",
+  "fr_FR-gilles-low": "fr/fr_FR/gilles/low/fr_FR-gilles-low.onnx",
+  "fr_FR-mls-medium": "fr/fr_FR/mls/medium/fr_FR-mls-medium.onnx",
+  "fr_FR-mls_1840-low": "fr/fr_FR/mls_1840/low/fr_FR-mls_1840-low.onnx",
+  "fr_FR-siwis-low": "fr/fr_FR/siwis/low/fr_FR-siwis-low.onnx",
+  "fr_FR-siwis-medium": "fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx",
+  "fr_FR-tom-medium": "fr/fr_FR/tom/medium/fr_FR-tom-medium.onnx",
+  "fr_FR-upmc-medium": "fr/fr_FR/upmc/medium/fr_FR-upmc-medium.onnx",
+  "hu_HU-anna-medium": "hu/hu_HU/anna/medium/hu_HU-anna-medium.onnx",
+  "hu_HU-berta-medium": "hu/hu_HU/berta/medium/hu_HU-berta-medium.onnx",
+  "hu_HU-imre-medium": "hu/hu_HU/imre/medium/hu_HU-imre-medium.onnx",
+  "is_IS-bui-medium": "is/is_IS/bui/medium/is_IS-bui-medium.onnx",
+  "is_IS-salka-medium": "is/is_IS/salka/medium/is_IS-salka-medium.onnx",
+  "is_IS-steinn-medium": "is/is_IS/steinn/medium/is_IS-steinn-medium.onnx",
+  "is_IS-ugla-medium": "is/is_IS/ugla/medium/is_IS-ugla-medium.onnx",
+  "it_IT-riccardo-x_low": "it/it_IT/riccardo/x_low/it_IT-riccardo-x_low.onnx",
+  "ka_GE-natia-medium": "ka/ka_GE/natia/medium/ka_GE-natia-medium.onnx",
+  "kk_KZ-iseke-x_low": "kk/kk_KZ/iseke/x_low/kk_KZ-iseke-x_low.onnx",
+  "kk_KZ-issai-high": "kk/kk_KZ/issai/high/kk_KZ-issai-high.onnx",
+  "kk_KZ-raya-x_low": "kk/kk_KZ/raya/x_low/kk_KZ-raya-x_low.onnx",
+  "lb_LU-marylux-medium": "lb/lb_LU/marylux/medium/lb_LU-marylux-medium.onnx",
+  "ne_NP-google-medium": "ne/ne_NP/google/medium/ne_NP-google-medium.onnx",
+  "ne_NP-google-x_low": "ne/ne_NP/google/x_low/ne_NP-google-x_low.onnx",
+  "nl_BE-nathalie-medium": "nl/nl_BE/nathalie/medium/nl_BE-nathalie-medium.onnx",
+  "nl_BE-nathalie-x_low": "nl/nl_BE/nathalie/x_low/nl_BE-nathalie-x_low.onnx",
+  "nl_BE-rdh-medium": "nl/nl_BE/rdh/medium/nl_BE-rdh-medium.onnx",
+  "nl_BE-rdh-x_low": "nl/nl_BE/rdh/x_low/nl_BE-rdh-x_low.onnx",
+  "nl_NL-mls-medium": "nl/nl_NL/mls/medium/nl_NL-mls-medium.onnx",
+  "nl_NL-mls_5809-low": "nl/nl_NL/mls_5809/low/nl_NL-mls_5809-low.onnx",
+  "nl_NL-mls_7432-low": "nl/nl_NL/mls_7432/low/nl_NL-mls_7432-low.onnx",
+  "no_NO-talesyntese-medium": "no/no_NO/talesyntese/medium/no_NO-talesyntese-medium.onnx",
+  "pl_PL-darkman-medium": "pl/pl_PL/darkman/medium/pl_PL-darkman-medium.onnx",
+  "pl_PL-gosia-medium": "pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx",
+  "pl_PL-mc_speech-medium": "pl/pl_PL/mc_speech/medium/pl_PL-mc_speech-medium.onnx",
+  "pl_PL-mls_6892-low": "pl/pl_PL/mls_6892/low/pl_PL-mls_6892-low.onnx",
+  "pt_BR-edresson-low": "pt/pt_BR/edresson/low/pt_BR-edresson-low.onnx",
+  "pt_BR-faber-medium": "pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx",
+  "pt_PT-tugão-medium": "pt/pt_PT/tugão/medium/pt_PT-tugão-medium.onnx",
+  "ro_RO-mihai-medium": "ro/ro_RO/mihai/medium/ro_RO-mihai-medium.onnx",
+  "ru_RU-denis-medium": "ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx",
+  "ru_RU-dmitri-medium": "ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx",
+  "ru_RU-irina-medium": "ru/ru_RU/irina/medium/ru_RU-irina-medium.onnx",
+  "ru_RU-ruslan-medium": "ru/ru_RU/ruslan/medium/ru_RU-ruslan-medium.onnx",
+  "sk_SK-lili-medium": "sk/sk_SK/lili/medium/sk_SK-lili-medium.onnx",
+  "sl_SI-artur-medium": "sl/sl_SI/artur/medium/sl_SI-artur-medium.onnx",
+  "sr_RS-serbski_institut-medium": "sr/sr_RS/serbski_institut/medium/sr_RS-serbski_institut-medium.onnx",
+  "sv_SE-nst-medium": "sv/sv_SE/nst/medium/sv_SE-nst-medium.onnx",
+  "sw_CD-lanfrica-medium": "sw/sw_CD/lanfrica/medium/sw_CD-lanfrica-medium.onnx",
+  "tr_TR-dfki-medium": "tr/tr_TR/dfki/medium/tr_TR-dfki-medium.onnx",
+  "tr_TR-fahrettin-medium": "tr/tr_TR/fahrettin/medium/tr_TR-fahrettin-medium.onnx",
+  "tr_TR-fettah-medium": "tr/tr_TR/fettah/medium/tr_TR-fettah-medium.onnx",
+  "uk_UA-lada-x_low": "uk/uk_UA/lada/x_low/uk_UA-lada-x_low.onnx",
+  "uk_UA-ukrainian_tts-medium": "uk/uk_UA/ukrainian_tts/medium/uk_UA-ukrainian_tts-medium.onnx",
+  "vi_VN-25hours_single-low": "vi/vi_VN/25hours_single/low/vi_VN-25hours_single-low.onnx",
+  "vi_VN-vais1000-medium": "vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium.onnx",
+  "vi_VN-vivos-x_low": "vi/vi_VN/vivos/x_low/vi_VN-vivos-x_low.onnx",
+  "zh_CN-huayan-medium": "zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx",
+  "zh_CN-huayan-x_low": "zh/zh_CN/huayan/x_low/zh_CN-huayan-x_low.onnx",
+  // Added by Mintplex Labs - missing or new.
+  "cy_GB-gwryw_gogleddol-medium": "cy/cy_GB/gwryw_gogleddol/medium/cy_GB-gwryw_gogleddol-medium.onnx",
+  "en_US-bryce-medium": "en/en_US/bryce/medium/en_US-bryce-medium.onnx",
+  "en_US-john-medium": "en/en_US/john/medium/en_US-john-medium.onnx",
+  "en_US-norman-medium": "en/en_US/norman/medium/en_US-norman-medium.onnx",
+  "it_IT-paola-medium": "it/it_IT/paola/medium/it_IT-paola-medium.onnx"
+};
+async function writeBlob(url, blob) {
+  if (!url.match("https://huggingface.co")) return;
+  try {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle("piper", {
+      create: true
+    });
+    const path = url.split("/").at(-1);
+    const file = await dir.getFileHandle(path, { create: true });
+    const writable = await file.createWritable();
+    await writable.write(blob);
+    await writable.close();
+  } catch (e) {
+    console.error(e);
+  }
+}
+async function removeBlob(url) {
+  try {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle("piper");
+    const path = url.split("/").at(-1);
+    const file = await dir.getFileHandle(path);
+    await file.remove();
+  } catch (e) {
+    console.error(e);
+  }
+}
+async function readBlob(url) {
+  if (!url.match("https://huggingface.co")) return;
+  try {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle("piper", {
+      create: true
+    });
+    const path = url.split("/").at(-1);
+    const file = await dir.getFileHandle(path);
+    return await file.getFile();
+  } catch (e) {
+    return void 0;
+  }
+}
+async function fetchBlob(url, callback) {
+  var _a;
+  const res = await fetch(url);
+  const reader = (_a = res.body) == null ? void 0 : _a.getReader();
+  const contentLength = +(res.headers.get("Content-Length") ?? 0);
+  let receivedLength = 0;
+  let chunks = [];
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    chunks.push(value);
+    receivedLength += value.length;
+    callback == null ? void 0 : callback({
+      url,
+      total: contentLength,
+      loaded: receivedLength
+    });
+  }
+  return new Blob(chunks, { type: res.headers.get("Content-Type") ?? void 0 });
+}
+function pcm2wav(buffer, numChannels, sampleRate) {
+  const bufferLength = buffer.length;
+  const headerLength = 44;
+  const view = new DataView(new ArrayBuffer(bufferLength * numChannels * 2 + headerLength));
+  view.setUint32(0, 1179011410, true);
+  view.setUint32(4, view.buffer.byteLength - 8, true);
+  view.setUint32(8, 1163280727, true);
+  view.setUint32(12, 544501094, true);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, numChannels * 2 * sampleRate, true);
+  view.setUint16(32, numChannels * 2, true);
+  view.setUint16(34, 16, true);
+  view.setUint32(36, 1635017060, true);
+  view.setUint32(40, 2 * bufferLength, true);
+  let p = headerLength;
+  for (let i = 0; i < bufferLength; i++) {
+    const v = buffer[i];
+    if (v >= 1)
+      view.setInt16(p, 32767, true);
+    else if (v <= -1)
+      view.setInt16(p, -32768, true);
+    else
+      view.setInt16(p, v * 32768 | 0, true);
+    p += 2;
+  }
+  return view.buffer;
+}
+const DEFAULT_WASM_PATHS = {
+  onnxWasm: ONNX_BASE,
+  piperData: `${WASM_BASE}.data`,
+  piperWasm: `${WASM_BASE}.wasm`
+};
+const _TtsSession = class _TtsSession {
+  constructor({
+    voiceId,
+    progress,
+    logger,
+    wasmPaths
+  }) {
+    __privateAdd(this, _TtsSession_instances);
+    __publicField(this, "ready", false);
+    __publicField(this, "voiceId", "en_US-hfc_female-medium");
+    __publicField(this, "waitReady", false);
+    __privateAdd(this, _createPiperPhonemize);
+    __privateAdd(this, _modelConfig);
+    __privateAdd(this, _ort);
+    __privateAdd(this, _ortSession);
+    __privateAdd(this, _progressCallback);
+    __privateAdd(this, _wasmPaths, DEFAULT_WASM_PATHS);
+    // @ts-ignore-next-line
+    __privateAdd(this, _logger);
+    var _a;
+    if (_TtsSession._instance) {
+      logger == null ? void 0 : logger("Reusing session for TTS!");
+      _TtsSession._instance.voiceId = voiceId ?? _TtsSession._instance.voiceId;
+      __privateSet(_TtsSession._instance, _progressCallback, progress ?? __privateGet(_TtsSession._instance, _progressCallback));
+      return _TtsSession._instance;
+    }
+    logger == null ? void 0 : logger("New session");
+    __privateSet(this, _logger, logger);
+    this.voiceId = voiceId;
+    __privateSet(this, _progressCallback, progress);
+    this.waitReady = this.init();
+    __privateSet(this, _wasmPaths, wasmPaths ?? DEFAULT_WASM_PATHS);
+    (_a = __privateGet(this, _logger)) == null ? void 0 : _a.call(this, `Loaded WASMPaths at: ${JSON.stringify(__privateGet(this, _wasmPaths))}`);
+    _TtsSession._instance = this;
+    return this;
+  }
+  static async create(options) {
+    const session = new _TtsSession(options);
+    await session.waitReady;
+    return session;
+  }
+  async init() {
+    var _a, _b;
+    const { createPiperPhonemize } = await import("https://cdn.jsdelivr.net/npm/@mintplex-labs/piper-tts-web@1.0.5/dist/piper-o91UDS6e.js");
+    __privateSet(this, _createPiperPhonemize, createPiperPhonemize);
+    const ortModule = await window.__loadOrt();
+    const ort = ortModule.default || ortModule;
+    __privateSet(this, _ort, ort);
+    (_b = __privateGet(this, _logger)) == null ? void 0 : _b.call(
+      this,
+      `piper-tts-web@1.0.5: onnxruntime-web loaded (env: ${!!ort.env}, wasm: ${!!((_a = ort.env) == null ? void 0 : _a.wasm)})`
+    );
+    if (ort.env) {
+      if ("allowLocalModels" in ort.env) ort.env.allowLocalModels = false;
+      if (ort.env.wasm) {
+        ort.env.wasm.numThreads = navigator.hardwareConcurrency;
+        ort.env.wasm.wasmPaths = __privateGet(this, _wasmPaths).onnxWasm;
+      }
+    }
+    const path = PATH_MAP[this.voiceId];
+    const modelConfigBlob = await getBlob(`${HF_BASE}/${path}.json`);
+    __privateSet(this, _modelConfig, JSON.parse(await modelConfigBlob.text()));
+    const modelBlob = await getBlob(
+      `${HF_BASE}/${path}`,
+      __privateGet(this, _progressCallback)
+    );
+    __privateSet(this, _ortSession, await ort.InferenceSession.create(
+      await modelBlob.arrayBuffer(),
+      { executionProviders: ["wasm"] }
+    ));
+  }
+  async predict(text) {
+    var _a, _b, _c, _d, _e;
+    await this.waitReady;
+    const sampleRate = __privateGet(this, _modelConfig).audio.sample_rate;
+    const chunks = splitIntoChunks(text);
+    if (chunks.length === 0) throw new Error("No text to predict on.");
+    if (chunks.length > 1)
+      (_a = __privateGet(this, _logger)) == null ? void 0 : _a.call(this, `Long text - splitting into ${chunks.length} chunks for inference.`);
+    const pcms = [];
+    for (let i = 0; i < chunks.length; i++) {
+      if (chunks.length > 1) {
+        (_b = __privateGet(this, _logger)) == null ? void 0 : _b.call(
+          this,
+          `TTS inference: chunk ${i + 1}/${chunks.length} (${chunks[i].length} chars)...`
+        );
+        (_c = __privateGet(this, _progressCallback)) == null ? void 0 : _c.call(this, {
+          url: INFERENCE_PROGRESS_URL,
+          loaded: i,
+          total: chunks.length
+        });
+      }
+      pcms.push(await __privateMethod(this, _TtsSession_instances, predictChunk_fn).call(this, chunks[i]));
+    }
+    if (chunks.length > 1) {
+      (_d = __privateGet(this, _logger)) == null ? void 0 : _d.call(this, "TTS inference: all chunks complete.");
+      (_e = __privateGet(this, _progressCallback)) == null ? void 0 : _e.call(this, {
+        url: INFERENCE_PROGRESS_URL,
+        loaded: chunks.length,
+        total: chunks.length
+      });
+    }
+    const totalLength = pcms.reduce((sum, pcm) => sum + pcm.length, 0);
+    const merged = new Float32Array(totalLength);
+    let offset = 0;
+    for (const pcm of pcms) {
+      merged.set(pcm, offset);
+      offset += pcm.length;
+    }
+    return new Blob([pcm2wav(merged, 1, sampleRate)], {
+      type: "audio/x-wav"
+    });
+  }
+};
+_createPiperPhonemize = new WeakMap();
+_modelConfig = new WeakMap();
+_ort = new WeakMap();
+_ortSession = new WeakMap();
+_progressCallback = new WeakMap();
+_wasmPaths = new WeakMap();
+_logger = new WeakMap();
+_TtsSession_instances = new WeakSet();
+predictChunk_fn = async function(text) {
+  const input = JSON.stringify([{ text: text.trim() }]);
+  const phonemeIds = await new Promise(async (resolve) => {
+    const module = await __privateGet(this, _createPiperPhonemize).call(this, {
+      print: (data) => {
+        resolve(JSON.parse(data).phoneme_ids);
+      },
+      printErr: (message) => {
+        throw new Error(message);
+      },
+      locateFile: (url) => {
+        if (url.endsWith(".wasm")) return __privateGet(this, _wasmPaths).piperWasm;
+        if (url.endsWith(".data")) return __privateGet(this, _wasmPaths).piperData;
+        return url;
+      }
+    });
+    module.callMain([
+      "-l",
+      __privateGet(this, _modelConfig).espeak.voice,
+      "--input",
+      input,
+      "--espeak_data",
+      "/espeak-ng-data"
+    ]);
+  });
+  const speakerId = 0;
+  const noiseScale = __privateGet(this, _modelConfig).inference.noise_scale;
+  const lengthScale = __privateGet(this, _modelConfig).inference.length_scale;
+  const noiseW = __privateGet(this, _modelConfig).inference.noise_w;
+  const session = __privateGet(this, _ortSession);
+  const feeds = {
+    input: new (__privateGet(this, _ort)).Tensor("int64", phonemeIds, [1, phonemeIds.length]),
+    input_lengths: new (__privateGet(this, _ort)).Tensor("int64", [phonemeIds.length]),
+    scales: new (__privateGet(this, _ort)).Tensor("float32", [
+      noiseScale,
+      lengthScale,
+      noiseW
+    ])
+  };
+  if (Object.keys(__privateGet(this, _modelConfig).speaker_id_map).length) {
+    Object.assign(feeds, {
+      sid: new (__privateGet(this, _ort)).Tensor("int64", [speakerId])
+    });
+  }
+  const {
+    output: { data: pcm }
+  } = await session.run(feeds);
+  return pcm;
+};
+__publicField(_TtsSession, "WASM_LOCATIONS", DEFAULT_WASM_PATHS);
+__publicField(_TtsSession, "_instance", null);
+let TtsSession = _TtsSession;
+const INFERENCE_PROGRESS_URL = "tts://inference-progress";
+const MAX_CHUNK_LENGTH = 400;
+function splitIntoChunks(text, maxLength = MAX_CHUNK_LENGTH) {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  if (trimmed.length <= maxLength) return [trimmed];
+  const sentences = trimmed.match(/[^.!?…\n]+[.!?…]*\s*/g) ?? [trimmed];
+  const chunks = [];
+  let current = "";
+  const pushCurrent = () => {
+    const c = current.trim();
+    if (c) chunks.push(c);
+    current = "";
+  };
+  for (const sentence of sentences) {
+    if ((current + sentence).length > maxLength) pushCurrent();
+    if (sentence.length > maxLength) {
+      let piece = "";
+      for (const word of sentence.split(/\s+/)) {
+        if ((piece + " " + word).trim().length > maxLength) {
+          const p = piece.trim();
+          if (p) chunks.push(p);
+          piece = word;
+        } else {
+          piece = piece ? `${piece} ${word}` : word;
+        }
+      }
+      current = piece;
+    } else {
+      current += sentence;
+    }
+  }
+  pushCurrent();
+  return chunks;
+}
+async function predict(config, callback) {
+  const session = new TtsSession({
+    voiceId: config.voiceId,
+    progress: callback
+  });
+  return session.predict(config.text);
+}
+async function getBlob(url, callback) {
+  let blob = await readBlob(url);
+  if (!blob) {
+    blob = await fetchBlob(url, callback);
+    await writeBlob(url, blob);
+  }
+  return blob;
+}
+async function download(voiceId, callback) {
+  const path = PATH_MAP[voiceId];
+  const urls = [`${HF_BASE}/${path}`, `${HF_BASE}/${path}.json`];
+  await Promise.all(urls.map(async (url) => {
+    writeBlob(url, await fetchBlob(url, url.endsWith(".onnx") ? callback : void 0));
+  }));
+}
+async function remove(voiceId) {
+  const path = PATH_MAP[voiceId];
+  const urls = [`${HF_BASE}/${path}`, `${HF_BASE}/${path}.json`];
+  await Promise.all(urls.map((url) => removeBlob(url)));
+}
+async function stored() {
+  const root = await navigator.storage.getDirectory();
+  const dir = await root.getDirectoryHandle("piper", {
+    create: true
+  });
+  const result = [];
+  for await (const name of dir.keys()) {
+    const key = name.split(".")[0];
+    if (name.endsWith(".onnx") && key in PATH_MAP) {
+      result.push(key);
+    }
+  }
+  return result;
+}
+async function flush() {
+  try {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle("piper");
+    await dir.remove({ recursive: true });
+  } catch (e) {
+    console.error(e);
+  }
+}
+async function voices() {
+  try {
+    const res = await fetch(`${HF_BASE}/voices.json`);
+    if (!res.ok) throw new Error("Could not retrieve voices file from huggingface");
+    return Object.values(await res.json());
+  } catch {
+    const LOCAL_VOICES_JSON = await import("https://cdn.jsdelivr.net/npm/@mintplex-labs/piper-tts-web@1.0.5/dist/voices_static-D_OtJDHM.js");
+    console.log(`Could not fetch voices.json remote ${HF_BASE}. Fetching local`);
+    return Object.values(LOCAL_VOICES_JSON.default);
+  }
+}
+window.PiperLib={
+  HF_BASE,
+  INFERENCE_PROGRESS_URL,
+  ONNX_BASE,
+  PATH_MAP,
+  TtsSession,
+  WASM_BASE,
+  download,
+  flush,
+  predict,
+  remove,
+  stored,
+  voices
+};
+})();</script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Quest · MEQ Allgemeinmedizin</title>
+<style>
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html,body{touch-action:manipulation;margin:0;height:100%;background:#000;color:#f2f2f2;font-family:system-ui,-apple-system,sans-serif}
+#wrap{height:100%;display:flex;flex-direction:column;padding:max(14px,env(safe-area-inset-top)) 18px 0}
+#top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:15px;color:#9ab}
+#ttl{font-weight:700;color:#7fc8ff}#pos{white-space:nowrap}
+#card{flex:1;max-width:980px;width:100%;margin:0 auto;overflow:auto;padding:10px 0 40px}
+#head{font-size:calc(var(--z,1)*clamp(20px,3.4vw,32px));font-weight:700;color:#7fc8ff;margin:6px 0 10px;line-height:1.25}
+#fall{font-size:calc(var(--z,1)*clamp(17px,2.6vw,24px));color:#cfd8e3;line-height:1.4}
+#vals{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
+#vals .seg{background:#141c26;border:1px solid #2a3a4c;border-radius:10px;padding:6px 10px;font-size:calc(var(--z,1)*clamp(16px,2.4vw,22px));color:#ffd9a0}
+#auf{font-size:calc(var(--z,1)*clamp(19px,3vw,28px));line-height:1.4;margin-top:12px}
+#pre{color:#9ab;font-style:italic;margin-top:8px;font-size:calc(var(--z,1)*clamp(16px,2.4vw,22px))}
+#think{margin:16px 0;color:#9ab;font-size:calc(var(--z,1)*clamp(18px,2.8vw,26px))}
+#ans{margin-top:8px;font-size:calc(var(--z,1)*clamp(18px,2.8vw,26px));line-height:1.4}
+#ans .pt{display:flex;gap:10px;padding:6px 8px;margin:5px 0;border-left:4px solid #57e08f;background:#0d1d14;border-radius:6px}
+#ans .pt i{font-style:normal;color:#57e08f;font-weight:700;min-width:1.6em}
+#ans .pt.hid{display:none}
+b.kw{color:#9ff0bf}.mask{background:#3a3f46;color:transparent;border-radius:4px}
+#ex{margin-top:14px;color:#ffd166;line-height:1.4;font-size:calc(var(--z,1)*clamp(17px,2.6vw,24px));display:none}#ex.on{display:block}
+#rate{display:none;gap:12px;margin:18px 0 8px}#rate.on{display:flex}
+#rate button{flex:1;font:inherit;font-size:20px;padding:14px;border-radius:12px;border:1px solid #333;background:#1b1f27;color:#ddd}
+#rate button.sel{background:#2a7ab0;color:#fff}
+.seg{border-radius:6px;transition:background .15s}.seg.cur{background:#16324a;box-shadow:0 0 0 2px #2a7ab0}
+.w{background:#ffd166;color:#000;border-radius:4px;padding:0 2px}
+#hint{position:fixed;top:45%;font-size:46px;opacity:0;transition:opacity .35s;pointer-events:none;color:#7fc8ff}#hint.l{left:10px}#hint.r{right:10px}#hint.on{opacity:.8}
+#bar{height:4px;background:#222;margin:0 -18px}#prog{height:100%;width:0;background:#7fc8ff}
+#ctl{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:10px 0 max(12px,env(safe-area-inset-bottom))}
+#ctl button,#ctl select{font:inherit;font-size:16px;background:#1b1f27;color:#ddd;border:1px solid #333;border-radius:10px;padding:9px 13px;min-width:46px}
+#ctl button.on{background:#2a7ab0;color:#fff}
+body.hidectl #ctl,body.hidectl #top{opacity:.08}
+#calc{display:none;margin:12px 0;background:#0e1620;border:1px solid #2a3a4c;border-radius:12px;padding:12px;font-size:calc(var(--z,1)*clamp(15px,2.3vw,20px))}#calc.on{display:block}
+#calc table{border-collapse:collapse;width:100%;margin:8px 0}#calc td,#calc th{border:1px solid #2a3a4c;padding:6px;text-align:center}#calc th{color:#9ab;font-weight:600}
+#calc .tp{color:#57e08f;font-weight:700}#calc .fp{color:#ff8a7a;font-weight:700}#calc label{display:flex;align-items:center;gap:8px;margin:4px 0}#calc input{flex:1}
+#calc .res{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px}#calc .res b{color:#ffd166}
+#ctl{flex-wrap:nowrap!important;overflow-x:auto;justify-content:flex-start!important;gap:5px!important;padding:6px 0 max(6px,env(safe-area-inset-bottom))!important}
+#ctl button,#ctl select{flex:0 0 auto;font-size:17px!important;padding:6px 8px!important;min-width:36px!important;border-radius:9px!important}
+#ctl .more{display:none}body.showmore #ctl{flex-wrap:wrap!important;justify-content:center!important}body.showmore #ctl .more{display:inline-block}
+@media(min-width:600px){#ctl{justify-content:center!important}}
+#spd.more{align-self:center;color:#9ab;min-width:40px;text-align:center}
+</style></head><body>
+<div id="wrap">
+ <div id="top"><span id="ttl"></span><span id="pos"></span></div>
+ <div id="card"><div id="head"></div><div id="fall"></div><div id="vals"></div><div id="calc"></div><div id="auf"></div><div id="pre"></div><div id="think"></div><div id="ans"></div><div id="ex"></div>
+  <div id="rate"><button id="r1">✓ gewusst</button><button id="r0">✗ nochmal üben</button></div></div>
+ <div id="hint"></div><div id="bar"><div id="prog"></div></div>
+ <div id="ctl">
+  <button id="prev" title="Aufgabe zurück">⏮</button><button id="play">▶</button><button id="next" title="nächste Aufgabe">⏭</button><button id="gap" title="Lücken">🔍</button><button id="ebtn" title="Merkhilfe">💡</button><button id="lbtn" title="Lernmodus">📖</button><button id="zout">A−</button><button id="zin">A+</button><button id="mor">⋯</button>
+  <button id="slow" class="more">−</button><span id="spd" class="more"></span><button id="fast" class="more">+</button><button id="tts" class="more">🔊</button><select id="filt" class="more"><option value="a">Alle</option><option value="x">Nur ✗ / ungeübt</option></select><button id="dim" class="more">◐</button>
+ </div>
+</div>
+<script>
+const D=[{"n": 1, "title": "Mittleres vs. individuelles Risiko (Teil A, Frage 1) – wörtliche Rede verlangt", "fall": "Ursula Prein, 72, alleinlebende Rentnerin, wünscht Check-up 35 und Präventionsberatung.", "vals": ["20 Zigaretten/Tag seit 30 Jahren", "Mutter Herzinfarkt mit 62", "Diabetes Typ 2, bisher keine Medikamente", "173 cm, 96 kg", "RR 165/105 mmHg", "Gesamtcholesterin 256 mg/dl, HDL 48 mg/dl", "HbA1c 7,4 %"], "auf": "Ein Risikorechner liefert (1) „Mittleres kardiovaskuläres 10-Jahres-Risiko 72-jähriger Frauen: 10,5 %“ und (2) „Individuelles kardiovaskuläres 10-Jahres-Risiko: 36 %“. Erklären Sie präzise, was (1) und (2) bedeuten – auch in wörtlicher Rede für die Patientin.", "pre": "", "k": null, "a": ["(1) Das mittlere Risiko ist der Durchschnitt aller 72-jährigen Frauen, unabhängig von individuellen Risikofaktoren.", "Von 100 zufällig ausgewählten 72-jährigen Frauen erleiden etwa 10 in den nächsten zehn Jahren ein kardiovaskuläres Ereignis (Herzinfarkt, Schlaganfall, kardiovaskulärer Tod).", "(2) Das individuelle Risiko berücksichtigt ihr persönliches Risikoprofil: Alter, Geschlecht, Rauchen, Blutdruck, Diabetes, Cholesterin und Familienanamnese.", "Von 100 Frauen mit genau diesem Profil erleiden 36 in zehn Jahren ein Ereignis – etwa dreieinhalbmal so viele wie im Altersdurchschnitt.", "Beides sind Wahrscheinlichkeitsaussagen über Gruppen, nicht über den Einzelfall: Ob Frau Prein betroffen sein wird, ist nicht vorhersagbar; 64 von 100 bleiben ereignisfrei.", "„Stellen Sie sich 100 Frauen in Ihrem Alter vor: Etwa 10 bekommen in zehn Jahren einen Herzinfarkt oder Schlaganfall. Bei 100 Frauen mit Ihren Werten trifft es 36. Das heißt nicht, dass es Sie trifft – aber wir können viel tun, um diese Zahl zu senken.“"], "kw": [["Durchschnitt", "unabhängig"], ["100", "zehn Jahren"], ["Risikoprofil"], ["diesem Profil"], ["Wahrscheinlichkeitsaussagen"], ["Ihren Werten"]], "w": "Merkhilfe: Mittel = alle Gleichaltrigen. Individuell = genau ihr Profil. Beides = Aussage über eine Gruppe, nie über sie allein. · Punktbringer: Der Satz „Das ist eine Aussage über eine Gruppe, nicht über Sie persönlich“ bringt fast immer den letzten Punkt."}, {"n": 2, "title": "Gründe: Lebensstil und Medikamente (Teil A, Frage 1)", "fall": "Ursula Prein, 72, alleinlebende Rentnerin, wünscht Check-up 35 und Präventionsberatung.", "vals": ["20 Zigaretten/Tag seit 30 Jahren", "Mutter Herzinfarkt mit 62", "Diabetes Typ 2, bisher keine Medikamente", "173 cm, 96 kg", "RR 165/105 mmHg", "Gesamtcholesterin 256 mg/dl, HDL 48 mg/dl", "HbA1c 7,4 %"], "auf": "Nennen Sie (1) zwei Gründe, die bei Ursula Prein für eine umfassende Lebensstiländerung sprechen, und (2) zwei Gründe, die für ASS, Statine, Antihypertensiva und Metformin sprechen.", "pre": "", "k": null, "a": ["Lebensstil 1: Der Rauchstopp ist die wirksamste Einzelmaßnahme, senkt das kardiovaskuläre Risiko um etwa ein Drittel und zusätzlich das Lungenkrebs- und COPD-Risiko.", "Lebensstil 2: Gewichtsreduktion und Bewegung wirken auf mehrere Risikofaktoren gleichzeitig (Blutdruck, HbA1c, Lipide; BMI ca. 32) – ohne Nebenwirkungen und Interaktionen.", "Medikamente 1: Das Ausgangsrisiko ist mit 36 % sehr hoch, daher ist die NNT niedrig; für Statine und Antihypertensiva gibt es harte Endpunktdaten aus RCTs.", "Medikamente 2: 165/105 mmHg ist eine Hypertonie Grad II, Metformin ist Mittel der ersten Wahl bei Typ-2-Diabetes; Medikamente wirken schnell, Lebensstiländerungen gelingen oft nicht dauerhaft.", "Zusatz: ASS in der Primärprävention ist heute umstritten (Blutungsrisiko); die Entscheidung fällt partizipativ – nicht entweder-oder, sondern beides."], "kw": [["Rauchstopp"], ["mehrere Risikofaktoren", "Nebenwirkungen"], ["Ausgangsrisiko", "NNT"], ["Hypertonie Grad II", "schnell"], ["partizipativ"]], "w": "Merkhilfe: Lebensstil: Rauchstopp ist Nr. 1 + wirkt auf alles gleichzeitig. Medikamente: hohes Risiko = niedrige NNT + Werte sind für sich behandlungsbedürftig. · Punktbringer: Ein kritischer Satz zu ASS in der Primärprävention zeigt, dass du mitdenkst."}, {"n": 3, "title": "ARR seriell – Rechenweg und Erklärsatz (Teil A, Frage 2)", "fall": "Ursula Prein, 72, alleinlebende Rentnerin, wünscht Check-up 35 und Präventionsberatung.", "vals": ["20 Zigaretten/Tag seit 30 Jahren", "Mutter Herzinfarkt mit 62", "Diabetes Typ 2, bisher keine Medikamente", "173 cm, 96 kg", "RR 165/105 mmHg", "Gesamtcholesterin 256 mg/dl, HDL 48 mg/dl", "HbA1c 7,4 %"], "auf": "Ein Statin senkt das relative kardiovaskuläre Risiko um ca. 1/4, ein Rauchstopp um ca. 1/3. Ausgangsrisiko 36 %. a) ARR und resultierendes Gesamtrisiko (CVR), wenn sie nur ein Statin nimmt? b) ARR durch das Statin und CVR, wenn sie erst mit dem Rauchen aufhört und dann das Statin nimmt? Erklären Sie, warum sich die ARR des Statins ändert.", "pre": "", "k": null, "a": ["a) Nur Statin: ARR = 36 % × 1/4 = 9 Prozentpunkte; CVR = 36 − 9 = 27 %.", "b) Erst Rauchstopp: 36 % × 1/3 = 12 Prozentpunkte → Risiko danach 24 %.", "Dann Statin auf das neue Risiko: ARR = 24 % × 1/4 = 6 Prozentpunkte; CVR = 18 %.", "Die relativen Reduktionen darf man nicht addieren – jede Maßnahme wirkt auf das bereits gesenkte Risiko.", "Der absolute Nutzen einer Therapie hängt vom Ausgangsrisiko ab: Je mehr Risiko schon entfernt ist, desto kleiner die ARR der nächsten Maßnahme, obwohl ihre relative Wirkung gleich bleibt."], "kw": [["9 Prozentpunkte", "27 %"], ["24 %"], ["neue Risiko", "6 Prozentpunkte", "18 %"], ["nicht addieren"], ["Ausgangsrisiko"]], "w": "Merkhilfe: Erst abziehen, dann vom NEUEN Risiko weiterrechnen. Nie Brüche addieren. · Punktbringer: Die Beobachtung „die ARR des Statins sinkt von 9 auf 6“ ist genau der Satz, den die Frage hören will."}, {"n": 4, "title": "PPW benennen und berechnen (Teil A, Frage 3)", "fall": "Mammographie: Sensitivität 90 %, Spezifität 90 %, Prävalenz von Brustkrebs bei 60- bis 70-Jährigen rund 1 %. Frauke Schiefer, 65, ohne weitere Risikofaktoren, hat einen tumorverdächtigen (positiven) Befund und fragt: „Wie groß ist die Wahrscheinlichkeit, dass wirklich ein richtig positiver Befund vorliegt?“", "vals": [], "auf": "a) Wie nennt man den Wert, nach dem Frau Schiefer fragt? b) Wie groß ist dieser Wert? Stellen Sie den Rechenweg nachvollziehbar dar.", "pre": "", "k": null, "a": ["a) Gesucht ist der positive prädiktive Wert (PPW): die Wahrscheinlichkeit, bei positivem Test tatsächlich krank zu sein.", "Kollektiv 10.000 Frauen: 100 Kranke, 9.900 Gesunde.", "Kranke × Sensitivität: richtig positiv = 90, falsch negativ = 10.", "Gesunde × Spezifität: richtig negativ = 8.910, falsch positiv = 990.", "PPW = a / (a + b) = 90 / 1.080 = rund 8 % (8,3 %)."], "kw": [["positive prädiktive Wert"], ["100"], ["90"], ["990"], ["1.080", "8 %"]], "w": "Merkhilfe: Kranke senkrecht mit Sensitivität, Gesunde senkrecht mit Spezifität, dann die Zeile „Test positiv“ waagerecht lesen. · Punktbringer: Die Vierfeldertafel immer hinschreiben – der Rechenweg wird bepunktet, auch wenn das Ergebnis verrutscht."}, {"n": 5, "title": "PPW in wörtlicher Rede erklären (Teil A, Frage 3) – wörtliche Rede verlangt", "fall": "Mammographie: Sensitivität 90 %, Spezifität 90 %, Prävalenz von Brustkrebs bei 60- bis 70-Jährigen rund 1 %. Frauke Schiefer, 65, ohne weitere Risikofaktoren, hat einen tumorverdächtigen (positiven) Befund und fragt: „Wie groß ist die Wahrscheinlichkeit, dass wirklich ein richtig positiver Befund vorliegt?“", "vals": [], "auf": "Was antworten Sie Frau Schiefer? Stellen Sie das Ergebnis (PPW ≈ 8 %) in einer für die Patientin verständlichen Form – in wörtlicher Rede – dar.", "pre": "", "k": null, "a": ["„Frau Schiefer, ich verstehe, dass Sie dieser Befund erschreckt hat – ein auffälliges Bild heißt aber noch lange nicht, dass Sie Brustkrebs haben.", "Stellen Sie sich 1.000 Frauen in Ihrem Alter vor, die alle eine Mammographie machen. Bei etwa 100 ist das Bild auffällig.", "Aber nur 8 oder 9 dieser 100 Frauen haben tatsächlich einen Tumor – bei den übrigen ist es harmlos.", "Das liegt daran, dass Brustkrebs in Ihrem Alter selten ist und die Untersuchung deshalb viele Fehlalarme produziert.", "Trotzdem müssen wir den Befund abklären. Ich melde Sie an, und wir besprechen das Ergebnis gemeinsam.“"], "kw": [["erschreckt"], ["1.000 Frauen", "100"], ["8 oder 9"], ["selten", "Fehlalarme"], ["abklären"]], "w": "Merkhilfe: Beruhigen + natürliche Häufigkeiten + warum (selten, Fehlalarme) + trotzdem abklären. · Punktbringer: Keine Prozentzahlen und kein Wort „prädiktiv“ in der wörtlichen Rede. Nur beruhigen reicht nicht – die Abklärung muss rein."}, {"n": 6, "title": "Warum der PPW von der Prävalenz abhängt (Teil A, Frage 3)", "fall": "", "vals": [], "auf": "Derselbe Rechenweg ergibt beim Darmkrebs-Screening (Prävalenz 0,25 %) einen PPW von etwa 11 %, beim SARS-CoV-2-Antikörpertest (Prävalenz 30 %) etwa 96 %. Erklären Sie den Unterschied.", "pre": "", "k": null, "a": ["Sensitivität und Spezifität sind Testeigenschaften und ändern sich nicht.", "Der prädiktive Wert hängt dagegen entscheidend von der Prävalenz ab.", "Bei niedriger Prävalenz gibt es sehr viele Gesunde, und schon ein kleiner Anteil falsch Positiver übertrifft die Zahl der richtig Positiven.", "Bei hoher Prävalenz überwiegen die richtig Positiven – der PPW steigt."], "kw": [["Testeigenschaften"], ["Prävalenz"], ["falsch Positiver"], ["hoher Prävalenz"]], "w": "Merkhilfe: Sens/Spez gehören dem Test. Der PPW gehört der Bevölkerung. · Punktbringer: Dieser Satz bringt bei jeder PPW-Aufgabe fast immer einen Zusatzpunkt."}, {"n": 7, "title": "Die 5 A nennen (Teil A, Frage 4)", "fall": "", "vals": [], "auf": "Nennen Sie die 5 A zur Lebensstiländerung.", "pre": "", "k": null, "a": ["Ask – Rauchstatus bei jedem Kontakt abfragen und dokumentieren.", "Advise – klar und persönlich zum Rauchstopp raten.", "Assess – die Aufhörmotivation erfassen.", "Assist – beim Rauchstopp unterstützen (Stopptag, Kurs, Nikotinersatz, Medikamente).", "Arrange – Nachbetreuung und Folgetermine vereinbaren."], "kw": [["Ask"], ["Advise"], ["Assess"], ["Assist"], ["Arrange"]], "w": "Merkhilfe: Fragen – Raten – Wollen? – Helfen – Wiedersehen. · Punktbringer: Auch wenn nur vier verlangt sind: alle fünf nennen, das kostet nichts."}, {"n": 8, "title": "Die 5 A in wörtlicher Rede (Teil A, Frage 4) – wörtliche Rede verlangt", "fall": "Ursula Prein, 72, alleinlebende Rentnerin, wünscht Check-up 35 und Präventionsberatung.", "vals": ["20 Zigaretten/Tag seit 30 Jahren", "Mutter Herzinfarkt mit 62", "Diabetes Typ 2, bisher keine Medikamente", "173 cm, 96 kg", "RR 165/105 mmHg", "Gesamtcholesterin 256 mg/dl, HDL 48 mg/dl", "HbA1c 7,4 %"], "auf": "Schreiben Sie zu jedem A einen Satz in wörtlicher Rede, wie Sie das Gespräch mit Frau Prein zum Rauchstopp führen würden.", "pre": "", "k": null, "a": ["Ask: „Frau Prein, rauchen Sie zurzeit – und wenn ja, wie viele Zigaretten am Tag?“", "Advise: „Als Ihre Ärztin rate ich Ihnen eindeutig, mit dem Rauchen aufzuhören – das ist wirksamer als jede Tablette.“", "Assess: „Wie stehen Sie selbst dazu? Könnten Sie sich vorstellen, in den nächsten Wochen aufzuhören?“", "Assist: „Lassen Sie uns einen festen Rauchstopptag festlegen. Ich verordne Ihnen ein Nikotinpflaster und melde Sie für einen Rauchfrei-Kurs an.“", "Arrange: „Ich möchte Sie in zwei Wochen wiedersehen. Wenn es schwierig wird, rufen Sie an – ein Rückfall ist kein Scheitern.“"], "kw": [["Zigaretten"], ["eindeutig"], ["vorstellen"], ["Rauchstopptag", "Nikotinpflaster"], ["zwei Wochen"]], "w": "Merkhilfe: Fünf Sätze, jeder in Anführungszeichen. Assist wird konkret: Tag, Pflaster, Kurs. · Punktbringer: Häufigster Punktverlust: die fünf A korrekt nennen und keine Sätze schreiben. Die Sätze sind die halbe Punktzahl."}, {"n": 9, "title": "Die 5 R nennen – und wann (Teil B, Frage 5)", "fall": "", "vals": [], "auf": "Nennen Sie die 5 R der Kurzintervention zur Motivationsförderung. In welcher Situation setzen Sie sie ein?", "pre": "", "k": null, "a": ["Die 5 R werden eingesetzt, wenn der Patient noch nicht aufhörbereit ist – sie sollen die Motivation erst erzeugen.", "Relevance – persönliche Bedeutsamkeit herstellen.", "Risks – kurz- und langfristige Risiken benennen.", "Rewards – den Nutzen des Aufhörens aufzeigen.", "Roadblocks – Hindernisse ansprechen und bearbeiten.", "Repetition – bei jedem Kontakt wiederholen."], "kw": [["noch nicht aufhörbereit"], ["Relevance"], ["Risks"], ["Rewards"], ["Roadblocks"], ["Repetition"]], "w": "Merkhilfe: A = Aufhören begleiten (will schon). R = Reif machen (will noch nicht). · Punktbringer: Der Einleitungssatz „wenn noch keine Aufhörbereitschaft besteht“ bringt den Einstiegspunkt."}, {"n": 10, "title": "Die 5 R in wörtlicher Rede (Teil B, Frage 5) – wörtliche Rede verlangt", "fall": "Ursula Prein, 72, alleinlebende Rentnerin, wünscht Check-up 35 und Präventionsberatung.", "vals": ["20 Zigaretten/Tag seit 30 Jahren", "Mutter Herzinfarkt mit 62", "Diabetes Typ 2, bisher keine Medikamente", "173 cm, 96 kg", "RR 165/105 mmHg", "Gesamtcholesterin 256 mg/dl, HDL 48 mg/dl", "HbA1c 7,4 %"], "auf": "Schreiben Sie zu jedem R einen Satz in wörtlicher Rede, wie Sie das Gespräch mit Frau Prein zum Rauchstopp führen würden.", "pre": "", "k": null, "a": ["Relevance: „Sie möchten noch lange selbstständig in Ihrer Wohnung leben – genau darüber entscheidet das Rauchen mit.“", "Risks: „Mit Blutdruck, Zucker und Rauchen liegt Ihr Risiko für Herzinfarkt oder Schlaganfall bei etwa 36 von 100 in zehn Jahren – dazu Lungenkrebs und Atemnot.“", "Rewards: „Schon nach wenigen Wochen bekommen Sie leichter Luft, nach einem Jahr ist Ihr Herzinfarktrisiko deutlich gesunken – und Sie sparen gut 2.000 Euro im Jahr.“", "Roadblocks: „Was macht es Ihnen am schwersten? Viele fürchten Nervosität oder Gewichtszunahme – für beides gibt es Lösungen.“", "Repetition: „Ich dränge Sie heute nicht, aber ich werde Sie beim nächsten Mal wieder darauf ansprechen, weil es mir wichtig ist.“"], "kw": [["selbstständig"], ["36 von 100"], ["leichter Luft"], ["schwersten"], ["nächsten Mal"]], "w": "Merkhilfe: Bei den R noch keinen Plan machen – das wäre schon Assist."}, {"n": 11, "title": "Salutogenese definieren (Teil B, Frage 6)", "fall": "", "vals": [], "auf": "Was beschreibt der Begriff „Salutogenese“? Erklären Sie ihn.", "pre": "", "k": null, "a": ["Salutogenese ist das Modell von Antonovsky: Es fragt nicht „Was macht krank?“, sondern „Was erhält gesund?“", "Gesundheit und Krankheit bilden ein Kontinuum, kein Entweder-oder.", "Stressoren sind allgegenwärtig; entscheidend ist, wie ein Mensch mit ihnen umgeht.", "Zentral ist das Kohärenzgefühl mit drei Komponenten: Verstehbarkeit, Handhabbarkeit, Bedeutsamkeit.", "Dazu kommen generalisierte Widerstandsressourcen – körperlich, psychisch, sozial, materiell (Bildung, Geld, soziale Netze)."], "kw": [["Antonovsky", "gesund"], ["Kontinuum"], ["Stressoren"], ["Kohärenzgefühl", "Verstehbarkeit", "Handhabbarkeit", "Bedeutsamkeit"], ["Widerstandsressourcen"]], "w": "Merkhilfe: Kohärenzgefühl = V-H-B: Verstehen – Handhaben – Bedeutung. „Ich versteh’s, ich schaff’s, es lohnt sich.“"}, {"n": 12, "title": "Salutogenetisches Beratungsgespräch (Teil B, Frage 6) – wörtliche Rede verlangt", "fall": "Martin Schmidtmann, 32, Bäcker, verheiratet, drei Kinder. Allergisches Asthma als Berufskrankheit anerkannt, Arbeitsplatzwechsel: längerer Arbeitsweg, monotone Tätigkeit, kaum Kollegenkontakt. Ehefrau fühlt sich allein gelassen; Schwiegermutter Klara Wertheim zeigt Demenzzeichen und braucht Pflege. Er entwickelt depressive Symptome und stellt bei sich ein „Burnout“ fest.", "vals": [], "auf": "Machen Sie am Beispiel von Martin Schmidtmann konkret deutlich, wie Sie als Hausarzt ein Beratungsgespräch aus salutogenetischer Perspektive führen.", "pre": "", "k": null, "a": ["Salutogenetisch heißt: nicht nur nach Defiziten fragen, sondern nach Ressourcen – entlang der drei Komponenten des Kohärenzgefühls.", "Verstehbarkeit: „Herr Schmidtmann, in kurzer Zeit hat sich sehr viel verändert – Beruf, Arbeitsweg, Familie, die Pflege Ihrer Schwiegermutter. Ihre Erschöpfung ist eine nachvollziehbare Reaktion, keine Schwäche.“", "Handhabbarkeit: „Was hat Ihnen früher in schwierigen Zeiten geholfen? Was tut Ihnen heute noch gut, und mit wem können Sie offen sprechen?“", "Bedeutsamkeit: „Was ist Ihnen im Moment am wichtigsten? Wofür lohnt es sich für Sie, sich anzustrengen?“", "Konkrete Schritte: Entlastung bei der Pflege (Pflegegrad, Tagespflege), Paargespräch mit der Ehefrau, berufliche Rehabilitation über die BG, soziale Kontakte fördern.", "„Burnout“ ist keine eigene Diagnose – eine Depression muss abgegrenzt und gegebenenfalls behandelt werden."], "kw": [["Ressourcen"], ["nachvollziehbare"], ["geholfen"], ["wichtigsten"], ["Pflegegrad"], ["Depression"]], "w": "Merkhilfe: Durch die drei Komponenten gehen: ordnen (Verstehbarkeit) – Ressourcen suchen (Handhabbarkeit) – Sinn fragen (Bedeutsamkeit). Dann konkrete Entlastung. · Punktbringer: Salutogenetisch heißt nicht schönreden: Perspektive drehen von „Was ist kaputt?“ zu „Was trägt noch?“."}, {"n": 13, "title": "Krankheitskonzepte definieren (Teil B, Frage 7)", "fall": "", "vals": [], "auf": "Definieren Sie den Begriff „Krankheitskonzepte“.", "pre": "", "k": null, "a": ["Krankheitskonzepte sind die subjektiven Vorstellungen und Erklärungsmodelle eines Patienten über seine Erkrankung.", "Sie entstehen aus eigener Erfahrung, Familie, Kultur, Religion und Medien – nicht aus medizinischem Wissen.", "Fünf Dimensionen nach Leventhal: Identität, Ursache, Zeitverlauf, Konsequenzen, Kontrollierbarkeit.", "Das Patientenkonzept weicht regelmäßig vom ärztlichen Konzept ab – das ist der Normalfall."], "kw": [["subjektiven"], ["Erfahrung"], ["Identität", "Ursache", "Zeitverlauf", "Konsequenzen", "Kontrollierbarkeit"], ["ärztlichen Konzept"]], "w": "Merkhilfe: Fünf Dimensionen: Was? – Warum? – Wie lange? – Was folgt? – Was kann ich tun? (Identität, Ursache, Zeitverlauf, Konsequenzen, Kontrollierbarkeit)"}, {"n": 14, "title": "Funktion von Krankheitskonzepten (Teil B, Frage 7)", "fall": "", "vals": [], "auf": "Welche Funktion und Bedeutung haben Krankheitskonzepte für den Patienten? Welche Rolle spielen sie besonders für chronisch Kranke?", "pre": "", "k": null, "a": ["Orientierung und Angstreduktion: Das Unverständliche wird erklärbar.", "Es steuert das Hilfesuchverhalten: ob, wann und bei wem Hilfe gesucht wird.", "Es entscheidet über die Adhärenz – passt das Medikament nicht zum Konzept, wird es abgesetzt.", "Es stiftet Sinn und ermöglicht Bewältigung.", "Es prägt die Arzt-Patient-Kommunikation: „Was glauben Sie selbst, woher das kommt?“", "Bei chronisch Kranken bestimmt es das Selbstmanagement im Alltag und muss immer wieder neu verhandelt werden.", "Aufgabe des Arztes: das Konzept erfragen, ernst nehmen und das medizinische Konzept daran anknüpfen."], "kw": [["Orientierung"], ["Hilfesuchverhalten"], ["Adhärenz"], ["Sinn"], ["Kommunikation"], ["Selbstmanagement"], ["ernst nehmen"]], "w": "Merkhilfe: O-H-A-S-K: Orientierung, Hilfesuche, Adhärenz, Sinn, Kommunikation – plus chronisch = Alltag. · Punktbringer: Volle Punktzahl: Der Arzt widerlegt das Konzept nicht, sondern erfragt es und knüpft an."}, {"n": 15, "title": "Vier Unterstützungsmaßnahmen (S3-Leitlinie) (Teil B, Frage 8)", "fall": "Ursula Prein, 72, alleinlebende Rentnerin, wünscht Check-up 35 und Präventionsberatung.", "vals": ["20 Zigaretten/Tag seit 30 Jahren", "Mutter Herzinfarkt mit 62", "Diabetes Typ 2, bisher keine Medikamente", "173 cm, 96 kg", "RR 165/105 mmHg", "Gesamtcholesterin 256 mg/dl, HDL 48 mg/dl", "HbA1c 7,4 %"], "auf": "Nennen Sie vier Unterstützungsmaßnahmen, die Sie Frau Prein nach der S3-Leitlinie zum Tabakkonsum in einer Kurzberatung anbieten sollen.", "pre": "", "k": null, "a": ["Ärztliche Kurzberatung bzw. motivierende Gesprächsführung.", "Verhaltenstherapeutische Entwöhnungsprogramme in Gruppe oder einzeln (Rauchfrei-Kurse).", "Nikotinersatztherapie: Pflaster, Kaugummi, Lutschtablette, Spray.", "Medikamentös: Vareniclin, Cytisin oder Bupropion.", "Zusätzlich: Telefonberatung (Rauchertelefon) und digitale Angebote."], "kw": [["Kurzberatung"], ["Entwöhnungsprogramme"], ["Nikotinersatztherapie"], ["Vareniclin"], ["Telefonberatung"]], "w": "Merkhilfe: Reden – Kurs – Pflaster – Tablette (+ Telefon/App)."}, {"n": 16, "title": "Drei Techniken zur Verhaltensänderung (Teil B, Frage 8)", "fall": "Ursula Prein, 72, alleinlebende Rentnerin, wünscht Check-up 35 und Präventionsberatung.", "vals": ["20 Zigaretten/Tag seit 30 Jahren", "Mutter Herzinfarkt mit 62", "Diabetes Typ 2, bisher keine Medikamente", "173 cm, 96 kg", "RR 165/105 mmHg", "Gesamtcholesterin 256 mg/dl, HDL 48 mg/dl", "HbA1c 7,4 %"], "auf": "Nennen Sie drei konkrete Techniken zur Verhaltensänderung, die Sie Frau Prein nach derselben S3-Leitlinie empfehlen sollen.", "pre": "", "k": null, "a": ["Selbstbeobachtung mit Rauchertagebuch – die eigenen Auslöser erkennen.", "Verbindlicher Rauchstopptag (Schlusspunktmethode) statt schrittweiser Reduktion.", "Stimuluskontrolle: Aschenbecher und Feuerzeuge entfernen, Rauchsituationen meiden, Ersatzhandlungen einüben.", "Weitere: soziale Unterstützung, Belohnungssystem, Rückfallprophylaxe mit Notfallplan."], "kw": [["Rauchertagebuch"], ["Rauchstopptag"], ["Stimuluskontrolle"], ["Belohnungssystem"]], "w": "Merkhilfe: Aufschreiben – Datum setzen – Auslöser wegräumen. · Punktbringer: Nikotinpflaster ist ein Angebot des Arztes, keine Verhaltenstechnik – in b) gibt es dafür keinen Punkt."}, {"n": 17, "title": "Lebenszyklus nach McGoldrick (Teil B, Frage 9)", "fall": "Karl Mangold, 52, Finanzsachbearbeiter, vor 6 Monaten rechtshirniger ischämischer Insult, Restschwäche links, wieder voll berufstätig. Ehefrau Gisale, 41, berichtet beim Infekt-Termin von einer Wesensänderung ihres Mannes und Spannungen in der Familie. Kinder Jacqueline (12) und Simon (15).", "vals": [], "auf": "In welcher Stufe des Lebenszyklus nach McGoldrick befindet sich Familie Mangold? Welche emotionalen Herausforderungen treten in dieser Stufe auf?", "pre": "", "k": null, "a": ["Die Familie steht in der Stufe „Familie mit Jugendlichen“ (Kinder 12 und 15), am Übergang zur Ablösungsphase.", "Die sechs Stufen: junger Erwachsener – Paarbildung – Familie mit kleinen Kindern – Familie mit Jugendlichen – Ablösung der Kinder – Familie im späteren Leben.", "Herausforderung: Flexibilisierung der Familiengrenzen.", "Autonomie der Jugendlichen zulassen und gleichzeitig Halt geben.", "Neuverhandlung der Paarbeziehung.", "Hinwendung zur älteren Generation (Sandwich-Generation) und Midlife-Themen.", "Erschwerend: Der Schlaganfall des Vaters erzwingt Fürsorge statt Autonomie – eine Rollenumkehr."], "kw": [["Familie mit Jugendlichen"], ["Ablösung"], ["Flexibilisierung"], ["Autonomie"], ["Paarbeziehung"], ["Sandwich"], ["Rollenumkehr"]], "w": "Merkhilfe: Kinder 12 und 15 → Familie mit Jugendlichen. Herausforderungen: Grenzen – Autonomie – Paar – Großeltern – Midlife."}, {"n": 18, "title": "Drei Ebenen von Familieninterviews (Teil B, Frage 9)", "fall": "", "vals": [], "auf": "Welche drei grundsätzlichen Typen bzw. Ebenen von Familieninterviews können Sie einsetzen? (Variante aus SS 2020 I, WS 2019/20 I, WS 2018/19 I)", "pre": "", "k": null, "a": ["Familienorientiertes Einzelgespräch – mit dem einzelnen Patienten über seine Familie, z. B. mit Genogramm.", "Gespräch mit einem Teilsystem – z. B. mit dem Paar oder mit Elternteil und Kind.", "Familienkonferenz mit dem gesamten Familiensystem, geplant und moderiert."], "kw": [["Familienorientiertes Einzelgespräch"], ["Teilsystem"], ["Familienkonferenz"]], "w": "Merkhilfe: Einer – Teil – Alle."}, {"n": 19, "title": "Bio-psycho-soziale Problemkreise (Teil B, Frage 9)", "fall": "Karl Mangold, 52, Finanzsachbearbeiter, vor 6 Monaten rechtshirniger ischämischer Insult, Restschwäche links, wieder voll berufstätig. Ehefrau Gisale, 41, berichtet beim Infekt-Termin von einer Wesensänderung ihres Mannes und Spannungen in der Familie. Kinder Jacqueline (12) und Simon (15).", "vals": [], "auf": "Welche bio-psycho-sozialen Aspekte der Familie Mangold sollten Sie mit einer „einladenden“ Herangehensweise ansprechen? Nennen Sie mindestens vier Problemkreise mit konkreten Beispielen aus dem Fall.", "pre": "", "k": null, "a": ["Biologisch: Hemiparese links, Rezidivrisiko → Sekundärprophylaxe; die Wesensänderung ist Folge des rechtshirnigen Insults; Post-Stroke-Depression abgrenzen.", "Psychisch: Angst vor erneutem Schlaganfall und Kränkung beim Mann; Überlastung und Erschöpfung der Ehefrau.", "Familiär: Rollenverschiebung, Paarbeziehung und Sexualität betroffen, drohende Parentifizierung von Simon und Jacqueline.", "Beruflich: Belastbarkeit am Arbeitsplatz, Schwerbehindertenausweis, Teilhabe am Arbeitsleben, Familieneinkommen.", "Versorgung: Pflegegrad, Physio- und Ergotherapie, Selbsthilfegruppe, Entlastungsangebote.", "Einladend: „Frau Mangold, wenn Sie möchten, lade ich Sie beide – und auch die Kinder – zu einem gemeinsamen Gespräch ein.“"], "kw": [["Biologisch", "Wesensänderung"], ["Psychisch"], ["Familiär", "Parentifizierung"], ["Beruflich"], ["Selbsthilfegruppe"], ["gemeinsamen Gespräch"]], "w": "Merkhilfe: Bio – Psycho – Familie – Beruf – Versorgung. Und ein einladender Satz in Anführungszeichen. · Punktbringer: „Einladend“ ist der Kern der Frage: ein Gesprächsangebot in wörtlicher Rede bringt den Punkt."}, {"n": 20, "title": "Bewegung bei KHK: drei messbare Effekte (Teil C, Frage 10)", "fall": "", "vals": [], "auf": "Nennen Sie aus der bestverfügbaren Evidenz drei messbare Auswirkungen auf die Gesundheit, die zeigen, dass regelmäßige Bewegung eine hoch wirksame Sekundärprävention bei KHK ist.", "pre": "", "k": null, "a": ["Senkung der kardiovaskulären und der Gesamtmortalität (um etwa 20–25 % relativ).", "Weniger kardiale Krankenhauswiederaufnahmen (um etwa 18–20 %).", "Steigerung der VO₂max bzw. der Belastbarkeit (Watt, 6-Minuten-Gehtest).", "Weitere: systolischer Blutdruck −5 bis −8 mmHg, HbA1c und Triglyzeride sinken, HDL steigt, Lebensqualität besser."], "kw": [["Gesamtmortalität"], ["Krankenhauswiederaufnahmen"], ["VO₂max"], ["Blutdruck"]], "w": "Merkhilfe: Länger leben – seltener ins Krankenhaus – fitter (VO₂max)."}, {"n": 21, "title": "WHO-Empfehlung in Minuten (Teil C, Frage 10)", "fall": "", "vals": [], "auf": "Wie viele Minuten pro Woche sollte sich ein durchschnittlicher Erwachsener nach WHO bewegen – bei moderater und bei intensiver Intensität?", "pre": "", "k": null, "a": ["150 bis 300 Minuten pro Woche moderate Intensität (leicht außer Atem, Unterhaltung noch möglich).", "75 bis 150 Minuten pro Woche intensive Intensität (ganze Sätze fallen schwer).", "Kombination möglich: 1 Minute intensiv zählt etwa wie 2 Minuten moderat.", "Zusätzlich Muskelkräftigung an mindestens 2 Tagen pro Woche; Ältere: Gleichgewichtstraining an 3 Tagen.", "Jede Bewegung ist besser als keine – der größte Gewinn liegt im Schritt von gar nichts zu etwas."], "kw": [["150 bis 300 Minuten"], ["75 bis 150 Minuten"], ["2 Minuten"], ["Muskelkräftigung"], ["besser als keine"]], "w": "Merkhilfe: 150–300 moderat, 75–150 intensiv. Intensiv zählt doppelt."}, {"n": 22, "title": "Fagerström-Test in wörtlicher Rede (Teil C, Frage 11) – wörtliche Rede verlangt", "fall": "", "vals": [], "auf": "Nennen Sie vier Kerninhalte des Fagerström-Tests und formulieren Sie diese als wörtliche Rede.", "pre": "", "k": null, "a": ["Der Fagerström-Test erfasst den Schweregrad der körperlichen Nikotinabhängigkeit (6 Items, 0–10 Punkte) – nicht die Motivation.", "Zeit bis zur ersten Zigarette: „Wie lange dauert es nach dem Aufwachen, bis Sie Ihre erste Zigarette rauchen?“", "Anzahl pro Tag: „Wie viele Zigaretten rauchen Sie an einem normalen Tag?“", "Verzicht bei Rauchverbot: „Fällt es Ihnen schwer, an Orten mit Rauchverbot nicht zu rauchen?“", "Wichtigste Zigarette: „Auf welche Zigarette des Tages würden Sie am wenigsten verzichten?“", "Weitere Items: morgens mehr rauchen; rauchen trotz Krankheit im Bett. Ab etwa 5 Punkten ist Nikotinersatz klar indiziert."], "kw": [["Nikotinabhängigkeit"], ["ersten Zigarette"], ["normalen Tag"], ["Rauchverbot"], ["wenigsten"], ["Krankheit"]], "w": "Merkhilfe: Morgens – Menge – Verbot – Lieblingszigarette (+ krank im Bett, morgens mehr). · Punktbringer: Ein Satz vorweg: Der Test misst die körperliche Abhängigkeit, nicht die Aufhörmotivation."}, {"n": 23, "title": "Vier Bewältigungsformen (Teil D, Frage 12)", "fall": "", "vals": [], "auf": "Nennen Sie vier typische Bewältigungsformen, mit denen Patienten mit einer chronischen Erkrankung umgehen.", "pre": "", "k": null, "a": ["Problemorientiert: aktive Auseinandersetzung – sich informieren, Selbstmanagement, Schulungen.", "Emotionsorientiert: Gefühle bearbeiten – Entspannung, Ablenkung, über die Angst sprechen.", "Kognitive Umbewertung und Sinnsuche: Akzeptanz, Prioritäten verschieben, Spiritualität.", "Vermeidung, Verleugnung, Bagatellisierung – kurzfristig schützend, langfristig riskant.", "Weitere: Suche nach sozialer Unterstützung, Rückzug und Resignation.", "Hausärztlich: die vorhandene Bewältigungsform erkennen und anknüpfen, nicht bewerten."], "kw": [["Problemorientiert"], ["Emotionsorientiert"], ["Kognitive Umbewertung"], ["Vermeidung"], ["sozialer Unterstützung"], ["anknüpfen"]], "w": "Merkhilfe: Problem anpacken – Gefühle regulieren – umdeuten – wegschauen."}, {"n": 24, "title": "Fünf Stadien des transtheoretischen Modells (Teil D, Frage 13)", "fall": "", "vals": [], "auf": "Nennen Sie die fünf Stadien der Verhaltensänderung im transtheoretischen Modell (Prochaska & DiClemente).", "pre": "", "k": null, "a": ["Absichtslosigkeit (Precontemplation): keine Änderungsabsicht in den nächsten 6 Monaten.", "Absichtsbildung (Contemplation): Problem erkannt, Ambivalenz überwiegt.", "Vorbereitung (Preparation): konkrete Absicht innerhalb der nächsten 30 Tage.", "Handlung (Action): neues Verhalten seit weniger als 6 Monaten.", "Aufrechterhaltung (Maintenance): länger als 6 Monate stabil.", "Der Rückfall ist Teil des Kreislaufs, kein Scheitern."], "kw": [["Absichtslosigkeit"], ["Absichtsbildung"], ["Vorbereitung"], ["Handlung"], ["Aufrechterhaltung"], ["Rückfall"]], "w": "Merkhilfe: „Will nicht – Überlegt – Plant – Tut – Hält durch“. Zeitgrenzen: 6 Monate, 30 Tage, 6 Monate."}, {"n": 25, "title": "Ein Stadium: Ziele und Schlüsselfragen (Teil D, Frage 13) – wörtliche Rede verlangt", "fall": "Ursula Prein, 72, alleinlebende Rentnerin, wünscht Check-up 35 und Präventionsberatung.", "vals": ["20 Zigaretten/Tag seit 30 Jahren", "Mutter Herzinfarkt mit 62", "Diabetes Typ 2, bisher keine Medikamente", "173 cm, 96 kg", "RR 165/105 mmHg", "Gesamtcholesterin 256 mg/dl, HDL 48 mg/dl", "HbA1c 7,4 %"], "auf": "Wählen Sie eines der fünf Stadien aus und benennen Sie für dieses Stadium die Ziele eines Gesprächs mit Frau Prein zum Thema „Förderung körperlicher Aktivität“ sowie mögliche Schlüsselfragen.", "pre": "", "k": null, "a": ["Beispiel Stadium Absichtsbildung: Ziel ist, die Ambivalenz zu bearbeiten – nicht zu überreden.", "Vor- und Nachteile gemeinsam abwägen, Selbstwirksamkeit stärken, noch keinen Plan aufdrängen.", "„Was spricht für Sie dafür, sich mehr zu bewegen – und was dagegen?“", "„Auf einer Skala von 0 bis 10: Wie wichtig ist es Ihnen? … Warum vier und nicht zwei?“", "„Wie zuversichtlich sind Sie, dass es gelingt? Was bräuchten Sie, damit aus einer Fünf eine Sieben wird?“", "Technik: motivierende Gesprächsführung (Miller und Rollnick) – die Patientin formuliert die Argumente selbst (Change Talk)."], "kw": [["Absichtsbildung", "Ambivalenz"], ["Selbstwirksamkeit"], ["dafür"], ["Skala"], ["zuversichtlich"], ["motivierende Gesprächsführung"]], "w": "Merkhilfe: Absichtsbildung = Ambivalenz. Skalenfragen: „Warum vier und nicht zwei?“"}, {"n": 26, "title": "Erkenntnisse durch den Hausbesuch (Teil D, Frage 14)", "fall": "Eine 47-jährige Krankenschwester ruft Sie zum Hausbesuch zu ihrer verwitweten, an einem Blasenkarzinom erkrankten 76-jährigen Mutter Olga W., die Sie seit einem halben Jahr nicht in der Praxis gesehen haben. Sie liegt im Pflegebett neben dem Ehebett der Tochter.", "vals": [], "auf": "Nennen Sie je ein relevantes Beispiel aus den Bereichen 1. Prävention, 2. Diagnostik, 3. Therapie und 4. Familienmedizin, welche zusätzlichen Erkenntnisse Sie über Olga beim Hausbesuch gewinnen, die Sie in der Praxis nicht bekommen würden.", "pre": "", "k": null, "a": ["Prävention: Sturzrisiken in der Wohnung (Teppiche, Schwellen, fehlende Haltegriffe), Dekubitusgefahr, Ernährungs- und Trinksituation.", "Diagnostik: die tatsächlich eingenommenen Medikamente auf dem Nachttisch, Pflege- und Ernährungszustand, Kognition in gewohnter Umgebung.", "Therapie: Ist der Therapieplan im Alltag umsetzbar? Wird die Schmerzmedikation richtig gestellt? Sind Hilfsmittel vorhanden und genutzt?", "Familienmedizin: Belastung der pflegenden Tochter – das Pflegebett neben dem Ehebett heißt Pflege rund um die Uhr im intimsten Raum, ohne Rückzugsort, mit Folgen für ihre Paarbeziehung.", "Oberbegriff: Der Hausbesuch liefert Kontextinformationen, die in der Praxis strukturell nicht zugänglich sind."], "kw": [["Prävention"], ["Diagnostik", "Medikamente"], ["Therapie", "Hilfsmittel"], ["Familienmedizin", "Pflegebett neben dem Ehebett"], ["Kontextinformationen"]], "w": "Merkhilfe: Stolperfallen – Nachttisch – Alltagstauglichkeit – Ehebett. · Punktbringer: Das Pflegebett neben dem Ehebett ist der Kern der Aufgabe – ausdrücklich nennen und deuten."}, {"n": 27, "title": "Frühzeichen der Demenz (Teil D, Frage 15)", "fall": "Klara Wertheim, Schwiegermutter von Martin Schmidtmann, zeigt vermehrt Zeichen einer Demenz; die Familie berichtet Ihnen in der Fremdanamnese.", "vals": [], "auf": "Welche typischen Zeichen einer frühen Demenz könnten Angehörige in der Fremdanamnese berichten? Nennen Sie Zeichen aus fünf unterschiedlichen Bereichen.", "pre": "", "k": null, "a": ["Gedächtnis: stellt dieselbe Frage mehrfach, vergisst Verabredungen, verlegt Gegenstände.", "Orientierung: unsicher bei Datum und Wochentag, verläuft sich auf vertrauten Wegen.", "Sprache und Planen: Wortfindungsstörungen, kann mehrschrittige Handlungen wie Kochen nicht mehr planen.", "Alltagskompetenz: Haushalt und Körperpflege vernachlässigt, Probleme mit Geld, Herd bleibt an.", "Verhalten und Affekt: sozialer Rückzug, Reizbarkeit, Misstrauen, Apathie, Wesensänderung."], "kw": [["Gedächtnis"], ["Orientierung"], ["Sprache"], ["Alltagskompetenz"], ["Verhalten"]], "w": "Merkhilfe: G-O-S-A-V: Gedächtnis, Orientierung, Sprache/Planen, Alltag, Verhalten."}, {"n": 28, "title": "Sekundäre, reversible Demenzformen (Teil D, Frage 15)", "fall": "", "vals": [], "auf": "Nennen Sie im Sinne des abwendbar gefährlichen Verlaufs drei wichtige sekundäre Demenzformen, die Sie ausschließen sollten.", "pre": "", "k": null, "a": ["Depression (Pseudodemenz) – die wichtigste Differenzialdiagnose.", "Hypothyreose sowie Vitamin-B12- und Folsäuremangel.", "Normaldruckhydrozephalus: Gangstörung, Harninkontinenz, kognitive Störung.", "Chronisch subdurales Hämatom nach banalem Sturz.", "Medikamente (Anticholinergika, Benzodiazepine) und Alkohol.", "Das aktive Ausschließen behandelbarer Ursachen ist der abwendbar gefährliche Verlauf."], "kw": [["Depression"], ["Hypothyreose", "Vitamin-B12"], ["Normaldruckhydrozephalus"], ["subdurales Hämatom"], ["Medikamente"], ["abwendbar gefährliche Verlauf"]], "w": "Merkhilfe: D-S-B-N-H-M: Depression, Schilddrüse, B12, Normaldruckhydrozephalus, Hämatom, Medikamente."}, {"n": 29, "title": "Vier ethische Prinzipien (Teil D, Frage 16)", "fall": "", "vals": [], "auf": "Wie lauten die vier medizinethischen Prinzipien nach Beauchamp und Childress?", "pre": "", "k": null, "a": ["Respekt vor der Autonomie.", "Nichtschaden (Nonmaleficence).", "Fürsorge bzw. Wohltun (Beneficence).", "Gerechtigkeit (Justice)."], "kw": [["Autonomie"], ["Nichtschaden"], ["Fürsorge"], ["Gerechtigkeit"]], "w": "Merkhilfe: Der Patient will (Autonomie) – ich schütze (Nichtschaden) – ich helfe (Fürsorge) – für alle gleich (Gerechtigkeit)."}, {"n": 30, "title": "Die Prinzipien am Fall anwenden (Teil D, Frage 16)", "fall": "Ein 60-jähriger LKW-Fahrer verlangt wegen Rückenschmerzen dringlich eine „Spritze in den Hintern, mit Kortison“. Sie diagnostizieren eine unkomplizierte akute Lumbago, empfehlen Bewegung und orale Analgesie, schreiben ihn drei Tage krank und lehnen die Injektion leitliniengemäß ab.", "vals": [], "auf": "Wenden Sie die vier Prinzipien auf den Fall des LKW-Fahrers an, der eine Kortisonspritze verlangt.", "pre": "", "k": null, "a": ["Autonomie: Sein Wunsch wird ernst genommen und er wird aufgeklärt – Autonomie ist aber das Recht auf Ablehnung, kein Anspruch auf eine nicht indizierte Behandlung.", "Nichtschaden: Die Kortisonspritze bringt keinen Zusatznutzen, birgt aber Risiken (Spritzenabszess, Nervenläsion, Blutzuckerentgleisung).", "Fürsorge: Aufklärung über die gute Prognose, Bewegung, orale Analgesie, kurze AU, Wiedervorstellung; Red Flags ausgeschlossen.", "Gerechtigkeit: alle Patienten nach denselben Kriterien behandeln; keine Ressourcen für nicht indizierte Leistungen.", "Kernkonflikt: Autonomie gegen Nichtschaden – der Patientenwille begründet keinen Anspruch auf eine nicht indizierte Maßnahme.", "„Ich verstehe, dass Sie schnell Hilfe wollen. Die Spritze hilft aber nachweislich nicht besser als Tabletten und hat Risiken. Was ich Ihnen anbiete, ist …“"], "kw": [["kein Anspruch"], ["Spritzenabszess"], ["Bewegung"], ["denselben Kriterien"], ["Autonomie gegen Nichtschaden"], ["nachweislich", "Tabletten", "verstehe"]], "w": "Merkhilfe: Autonomie heißt ablehnen dürfen, nicht erzwingen dürfen. · Punktbringer: Was eigentlich geprüft wird: den Konflikt Autonomie gegen Nichtschaden benennen und kommunikativ auflösen."}, {"n": 31, "title": "Abwartendes Offenhalten (Teil D, Frage 17)", "fall": "", "vals": [], "auf": "Erklären Sie das abwartende Offenhalten und skizzieren Sie ein passendes Fallbeispiel. Wählen Sie aus: Kopfschmerzen, Schwindel, Husten, retrosternaler Vernichtungsschmerz.", "pre": "", "k": null, "a": ["Abwartendes Offenhalten: Bei unspezifischen Beschwerden im Niedrigprävalenzbereich wird auf sofortige umfassende Diagnostik verzichtet.", "Der abwendbar gefährliche Verlauf wird aktiv ausgeschlossen, der Zeitverlauf als diagnostisches Mittel genutzt und ein Sicherheitsnetz vereinbart.", "Beispiel Husten: 34-Jährige, seit vier Tagen Husten, kein Fieber, Auskultation unauffällig → kein Röntgen, kein Antibiotikum, Aufklärung über den Verlauf.", "„Wenn Fieber oder Luftnot dazukommen oder es nach einer Woche nicht besser ist, kommen Sie bitte sofort wieder.“", "Nicht geeignet: retrosternaler Vernichtungsschmerz – das ist ein Notfall."], "kw": [["Niedrigprävalenzbereich"], ["abwendbar gefährliche Verlauf", "Zeitverlauf", "Sicherheitsnetz"], ["Auskultation", "Antibiotikum", "unauffällig"], ["sofort wieder"], ["Vernichtungsschmerz"]], "w": "Merkhilfe: Ausschließen – Zeit nutzen – Sicherheitsnetz. Nie beim Vernichtungsschmerz. · Punktbringer: Schreib hin, dass der Vernichtungsschmerz ungeeignet ist – genau darauf zielt die Auswahl."}, {"n": 32, "title": "Doppelte Hierarchisierung (Teil D, Frage 17)", "fall": "", "vals": [], "auf": "Erklären Sie die doppelte Hierarchisierung und machen Sie sie an einem Fallbeispiel deutlich.", "pre": "", "k": null, "a": ["Doppelte Hierarchisierung (nach Braun): Jede Beschwerde wird nach zwei Kriterien zugleich geordnet.", "Erstens nach der Wahrscheinlichkeit der möglichen Diagnosen.", "Zweitens nach ihrer Gefährlichkeit und Dringlichkeit.", "Beispiel: Student mit Luftnot nach Infekt – wahrscheinlich postinfektiös oder Prüfungsangst; gefährlich wären Lungenembolie oder Myokarditis, die trotz geringer Wahrscheinlichkeit aktiv ausgeschlossen werden."], "kw": [["Braun"], ["Wahrscheinlichkeit"], ["Gefährlichkeit"], ["Lungenembolie"]], "w": "Merkhilfe: Zwei Leitern: Wie wahrscheinlich? Wie gefährlich?"}, {"n": 33, "title": "Erlebte Anamnese (Teil D, Frage 17)", "fall": "", "vals": [], "auf": "Erklären Sie den Begriff „erlebte Anamnese“ und ihren Vorteil im hausärztlichen Bereich.", "pre": "", "k": null, "a": ["Erlebte Anamnese: das über Jahre gewachsene Wissen des Hausarztes über den Patienten, seine Familie und Lebensumstände.", "Sie entsteht nur durch Langzeitbetreuung, ist nicht übertragbar und nicht dokumentierbar.", "Merkmale: Kenntnis des sozialen Umfelds, früherer Verläufe und Reaktionsmuster, gewachsenes Vertrauen.", "Vorteil: Abweichungen vom Gewohnten fallen früh auf („Der kommt sonst nie“), weniger unnötige Diagnostik, bessere Adhärenz."], "kw": [["Wissen"], ["Langzeitbetreuung"], ["Reaktionsmuster"], ["Abweichungen"]], "w": "Merkhilfe: Jahre – Umfeld – Muster – Vertrauen. Vorteil: Abweichungen fallen auf."}, {"n": 34, "title": "Dranginkontinenz: drei Beschwerden (Teil D, Frage 18)", "fall": "Frau Ilken berichtet über ungewollten Urinverlust; Sie denken an eine Dranginkontinenz.", "vals": [], "auf": "Nennen Sie drei typische Beschwerden, die Frau Ilken bei Dranginkontinenz berichten könnte.", "pre": "", "k": null, "a": ["Imperativer Harndrang: „Ich schaffe es oft nicht mehr bis zur Toilette.“", "Pollakisurie: häufiges Wasserlassen kleiner Mengen (mehr als 8× am Tag).", "Nykturie: mehrfaches nächtliches Wasserlassen.", "Abgrenzung: Urinverlust unabhängig von körperlicher Belastung – anders als bei Belastungsinkontinenz."], "kw": [["Imperativer Harndrang"], ["Pollakisurie"], ["Nykturie"], ["unabhängig"]], "w": "Merkhilfe: Muss sofort – muss oft – muss nachts."}, {"n": 35, "title": "Dranginkontinenz: drei Therapieoptionen (Teil D, Frage 18)", "fall": "Frau Ilken berichtet über ungewollten Urinverlust; Sie denken an eine Dranginkontinenz.", "vals": [], "auf": "Nennen Sie drei evidenzbasierte Therapieoptionen bei Dranginkontinenz nach der DEGAM-Leitlinie.", "pre": "", "k": null, "a": ["Blasentraining mit Miktionsprotokoll – die wirksamste konservative Maßnahme.", "Beckenbodentraining, physiotherapeutisch angeleitet, ggf. mit Biofeedback.", "Medikamentös: Anticholinergikum (z. B. Trospiumchlorid) oder der Beta-3-Agonist Mirabegron; anticholinerge Last bei Älteren beachten.", "Vorher: Harnwegsinfekt ausschließen, Restharn messen, Medikation prüfen."], "kw": [["Blasentraining"], ["Beckenbodentraining"], ["Anticholinergikum", "Mirabegron"], ["Harnwegsinfekt"]], "w": "Merkhilfe: Blase trainieren – Becken trainieren – Tablette."}], K='ft-meq';
+let st={i:0,k:0,s:1,t:true,e:true,g:false,f:'a',r:{}};try{Object.assign(st,JSON.parse(localStorage.getItem(K)||'{}'))}catch(e){}
+if(/[?&]ton=0/.test(location.search))st.t=false;
+const $=id=>document.getElementById(id), save=()=>{try{localStorage.setItem(K,JSON.stringify(st))}catch(e){}};
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const sent=s=>s.split(/(?<=[.!?])\s+(?=[A-ZÄÖÜ0-9„"(])/).filter(Boolean);
+let run=false,timer=null,tok=0,segs=[],waiting=false;
+function idx(){return D.map((x,i)=>i).filter(i=>st.f==='a'||st.r[D[i].n]!==1)}
+function rich(g,hi){let t=g.txt,kws=g.kw||[],marks=[];
+ kws.forEach(k=>{if(!k)return;let p=t.toLowerCase().indexOf(k.toLowerCase());if(p>=0)marks.push([p,p+k.length])});
+ let out='',i=0;const cls=(a)=>{let m=marks.find(m=>a>=m[0]&&a<m[1]);return m?(g.mask?'mask':'kw'):''};
+ while(i<t.length){const c=cls(i),inHi=hi&&i>=hi[0]&&i<hi[1];let j=i+1;while(j<t.length&&cls(j)===c&&(hi&&j>=hi[0]&&j<hi[1])===inHi)j++;
+  let s=esc(t.slice(i,j));if(c)s=(c==='mask'?'<span class="mask">':'<b class="kw">')+s+(c==='mask'?'</span>':'</b>');if(inHi)s='<span class="w">'+s+'</span>';out+=s;i=j}
+ return out}
+function build(){const x=D[st.i];segs=[];let n=0;const S=(txt,ph,o)=>{const g=Object.assign({txt,ph,say:txt,off:0},o||{});g.n=n;segs.push(g);return '<span class="seg" data-n="'+(n++)+'">'+rich(g)+'</span>'};
+ $('ttl').textContent='MEQ Allgemeinmedizin';const L=idx();$('pos').textContent='Aufgabe '+x.n+' · '+(L.indexOf(st.i)+1)+' / '+L.length;
+ $('head').innerHTML=/^Aufgabe \d+$/.test(x.title)?S(x.title,0):S(x.title,0,{say:'Aufgabe '+x.n+'. '+x.title,off:('Aufgabe '+x.n+'. ').length});
+ $('fall').innerHTML=x.fall?sent(x.fall).map(s=>S(s,0)).join(' '):'';
+ $('vals').innerHTML=(x.vals||[]).map(v=>S(v,0)).join('');
+ $('auf').innerHTML=sent(x.auf).map(s=>S(s,0)).join(' ');
+ $('pre').innerHTML=x.pre?S(x.pre,0):'';
+ $('think').innerHTML=st.l?'':S('⏳ Überleg kurz'+(x.k?': '+x.k+' Punkte gefragt':'')+' …',1,{say:'Überleg kurz.',think:true,off:-999});
+ $('ans').innerHTML=x.a.map((a,j)=>'<div class="pt"><i>'+(j+1)+'.</i>'+S(a,1,{kw:x.kw[j]||[],pt:j,say:(j+1)+'. '+a,off:String(j+1).length+2})+'</div>').join('');
+ const showE=(st.e||st.l)&&x.w;$('ex').innerHTML=showE?'💡 '+sent(x.w).map((s,j)=>S(s,2,{say:j?s:'Merkhilfe: '+s.replace(/^Merkhilfe:\s*/,''),off:j?0:(s.startsWith('Merkhilfe:')?0:11)})).join(' '):'';
+ S('Selbstcheck',3,{say:'Gewusst?',rate:true,off:-999});
+ calc();[...document.querySelectorAll('#rate button')].forEach(b=>b.classList.toggle('sel',st.r[x.n]===(b.id==='r1'?1:0)));
+}
+
+function calc(){const x=D[st.i],f=(x.fall||'')+' '+(x.vals||[]).join(' ')+' '+x.auf,c=$('calc');
+ const g=r=>{const m=f.match(r);return m?parseFloat(m[1].replace(',','.')):null};
+ let se=g(/Sensitivit\S*\s*(?:von\s*)?([\d,]+)\s*%/i),sp=g(/Spezifit\S*\s*(?:von\s*)?([\d,]+)\s*%/i),pv=g(/Pr(?:ä|ae)valenz[^\d]{0,60}?([\d,]+)\s*%/i);
+ if(se==null||sp==null){c.className='';c.innerHTML='';return}if(pv==null)pv=1;
+ c.className='on';c.innerHTML='<b>🧮 Vierfeldertafel zum Ausprobieren</b> (1000 Personen)<label>Prävalenz <input id="cp" type="range" min="0.1" max="50" step="0.1" value="'+pv+'"><span id="cpv"></span></label><label>Sensitivität <input id="cs" type="range" min="50" max="100" step="1" value="'+se+'"><span id="csv"></span></label><label>Spezifität <input id="cq" type="range" min="50" max="100" step="1" value="'+sp+'"><span id="cqv"></span></label><table id="ct"></table><div class="res" id="cr"></div><div style="color:#9ab;margin-top:6px">Merke: PPV = richtig Positive ÷ alle Positiven. Je seltener die Krankheit, desto mehr Fehlalarme.</div>';
+ const upd=()=>{const P=+$('cp').value,S=+$('cs').value,Q=+$('cq').value,N=1000,k=N*P/100,h=N-k,tp=k*S/100,fn=k-tp,tn=h*Q/100,fp=h-tn,r=v=>Math.round(v*10)/10;
+  $('cpv').textContent=r(P)+' %';$('csv').textContent=S+' %';$('cqv').textContent=Q+' %';
+  $('ct').innerHTML='<tr><th></th><th>krank</th><th>gesund</th><th>Summe</th></tr><tr><th>Test +</th><td class="tp">'+r(tp)+'</td><td class="fp">'+r(fp)+'</td><td>'+r(tp+fp)+'</td></tr><tr><th>Test −</th><td class="fp">'+r(fn)+'</td><td class="tp">'+r(tn)+'</td><td>'+r(fn+tn)+'</td></tr><tr><th>Summe</th><td>'+r(k)+'</td><td>'+r(h)+'</td><td>1000</td></tr>';
+  $('cr').innerHTML='PPV <b>'+r(100*tp/(tp+fp||1))+' %</b> · NPV <b>'+r(100*tn/(tn+fn||1))+' %</b> · Von '+r(tp+fp)+' Positiven sind nur '+r(tp)+' wirklich krank'};
+ ['cp','cs','cq'].forEach(i=>$(i).oninput=upd);upd()}
+function el(k){return document.querySelector('.seg[data-n="'+k+'"]')}
+function paint(){if(st.k>=segs.length)st.k=segs.length-1;if(st.k<0)st.k=0;const g=segs[st.k],ph=g.ph;
+ const curPt=g.pt!==undefined?g.pt:(ph>=2?999:-1);
+ document.querySelectorAll('#ans .pt').forEach((d,j)=>d.classList.toggle('hid',ph<1||j>curPt&&ph===1&&!(g.pt===undefined&&ph>1)));
+ if(ph>=2||st.l)document.querySelectorAll('#ans .pt').forEach(d=>d.classList.remove('hid'));
+ $('think').style.display=ph>=1?'block':'none';$('calc').style.display=(ph>=2||st.l)&&$('calc').className==='on'?'block':'none';$('ex').classList.toggle('on',(ph>=2||st.l)&&!!((st.e||st.l)&&D[st.i].w));$('rate').classList.toggle('on',ph>=3||!!st.l);$('lbtn').classList.toggle('on',!!st.l);
+ document.querySelectorAll('.seg').forEach(e=>{const s=segs[+e.dataset.n];if(!s)return;s.mask=(!st.l&&st.g&&s.pt!==undefined&&waiting&&s.n===st.k);e.innerHTML=rich(s);e.classList.remove('cur')});
+ const c=el(st.k);if(c){c.classList.add('cur');c.scrollIntoView({block:'nearest',behavior:'smooth'})}else if(g.rate)$('rate').scrollIntoView({block:'nearest',behavior:'smooth'});
+ $('spd').textContent=st.s.toFixed(1)+'×';$('tts').classList.toggle('on',st.t);$('ebtn').classList.toggle('on',!!st.e);$('gap').classList.toggle('on',!!st.g);$('filt').value=st.f;
+ const L=idx();$('prog').style.width=((Math.max(0,L.indexOf(st.i))+(st.k+1)/segs.length)/L.length*100)+'%';save();}
+function word(k,ci){const g=segs[k],c=el(k);if(!c||g.off<0)return;const i=ci-g.off;if(i<0||i>=g.txt.length)return;const m=/\S+/.exec(g.txt.slice(i));if(!m)return;c.innerHTML=rich(g,[i+m.index,i+m.index+m[0].length])}
+function halt(){tok++;clearTimeout(timer);try{speechSynthesis.cancel()}catch(e){}}
+function dur(s){return (1200+s.length*55)/st.s}
+function play(){halt();const my=tok,k=st.k,g=segs[k];
+ if(!st.l&&st.g&&g.pt!==undefined&&!g.opened){waiting=true;paint();if(run)timer=setTimeout(()=>{if(my===tok){g.opened=true;waiting=false;play()}},3500/st.s);return}
+ waiting=false;paint();
+ const done=()=>{if(my!==tok)return;if(run){if(g.rate){stop();return}timer=setTimeout(()=>{if(my===tok)fwd(true)},120)}};
+ if(g.think){if(st.t)try{const u=new SpeechSynthesisUtterance(g.say);u.lang='de-DE';speechSynthesis.speak(u)}catch(e){}if(run)timer=setTimeout(done,(D[st.i].k?3500+D[st.i].k*1500:6000)/st.s);return}
+ if(g.rate){if(st.t)try{const u=new SpeechSynthesisUtterance(g.say);u.lang='de-DE';speechSynthesis.speak(u)}catch(e){}if(run)stop();return}
+ if(st.t){try{const u=new SpeechSynthesisUtterance(g.say);u.lang='de-DE';u.rate=Math.min(2,st.s);const ts=Date.now();
+   u.onboundary=e=>{if(my===tok&&(e.name==='word'||!e.name))word(k,e.charIndex)};
+   u.onend=u.onerror=()=>{if(my!==tok)return;const c=el(k);if(c)c.innerHTML=rich(g);const t2=Date.now()-ts;if(t2<300&&run){timer=setTimeout(done,Math.max(0,dur(g.txt)-t2))}else done()};
+   speechSynthesis.speak(u)}catch(e){timer=setTimeout(done,dur(g.txt))}}
+ else if(run)timer=setTimeout(done,dur(g.txt));}
+function go(i){st.i=i;st.k=0;build()}
+function step(d){const L=idx();if(!L.length)return;let p=L.indexOf(st.i);if(p<0)p=0;go(L[(p+d+L.length)%L.length])}
+function fwd(auto){const g=segs[st.k];if(waiting&&g&&!auto){g.opened=true;waiting=false;play();return}
+ if(st.k<segs.length-1)st.k++;else step(1);if(run||!auto)play();}
+function back(){if(st.k>0)st.k--;else{step(-1);st.k=segs.length-1}play();}
+function start(){run=true;$('play').textContent='❚❚';$('play').classList.add('on');play()}
+function stop(){run=false;halt();$('play').textContent='▶';$('play').classList.remove('on');paint()}
+function rate(v){st.r[D[st.i].n]=v;save();build();st.k=segs.length-1;paint();setTimeout(()=>{step(1);if(run)play();else paint()},400)}
+let lastTap=0;const once=f=>e=>{const n=Date.now();if(n-lastTap<300)return;lastTap=n;f(e)};
+function hint(s,side){const h=$('hint');h.textContent=s;h.className=side+' on';clearTimeout(h._t);h._t=setTimeout(()=>h.className=side,350)}
+$('r1').onclick=once(e=>{e.stopPropagation();rate(1)});$('r0').onclick=once(e=>{e.stopPropagation();rate(0)});
+let _lt=0,_lx=0,_ly=0;
+function sayWord(x,y){let node,off;if(document.caretRangeFromPoint){const r=document.caretRangeFromPoint(x,y);if(!r)return false;node=r.startContainer;off=r.startOffset}else if(document.caretPositionFromPoint){const p=document.caretPositionFromPoint(x,y);if(!p)return false;node=p.offsetNode;off=p.offset}
+ if(!node||node.nodeType!==3)return false;const s=node.textContent;let a=off,b=off;const W=/[\wÄÖÜäöüß%,.\-\/]/;while(a>0&&W.test(s[a-1]))a--;while(b<s.length&&W.test(s[b]))b++;
+ let w=s.slice(a,b).replace(/^[,.\-\/]+|[,.\-\/]+$/g,'');if(!w)return false;a=s.indexOf(w,a);b=a+w.length;
+ halt();try{const rg=document.createRange();rg.setStart(node,a);rg.setEnd(node,b);const sp=document.createElement('span');sp.className='w';rg.surroundContents(sp);
+  const u=new SpeechSynthesisUtterance(w);u.lang='de-DE';u.rate=Math.min(2,st.s);u.onend=u.onerror=()=>{try{paint()}catch(_){}};speechSynthesis.speak(u);if(run)stop()}catch(_){}
+ return true}
+$('wrap').onclick=e=>{if(e.target.closest('#ctl'))return;const n=Date.now();
+ if(n-_lt<400&&Math.abs(e.clientX-_lx)<40&&Math.abs(e.clientY-_ly)<40){_lt=0;if(sayWord(e.clientX,e.clientY))return}
+ _lt=n;_lx=e.clientX;_ly=e.clientY;_wt(e)};const _wt=once(e=>{if(e.target.closest('#ctl')||e.target.closest('#rate')||e.target.closest('#calc'))return;try{getSelection().removeAllRanges()}catch(_){};const W=window.innerWidth,x=e.clientX;
+ if(x>W-36){hint('▶','r');fwd(false);return}if(x<36){hint('◀','l');back();return}
+ const t=e.target.closest('.seg')||(e.target.closest('.pt')&&e.target.closest('.pt').querySelector('.seg'));
+ if(t){const n=+t.dataset.n;if(!el(n).closest('.hid')&&getComputedStyle(el(n).closest('#think,#ex,#ans,#card')).display!=='none'){hint('●',x<W/2?'l':'r');if(segs[n].pt!==undefined)segs[n].opened=true;st.k=n;play();return}}
+ if(x<W/2){hint('◀','l');back()}else{hint('▶','r');fwd(false)}});
+$('play').onclick=once(()=>run?stop():start());
+$('prev').onclick=once(()=>{if(st.k>0){st.k=0;play()}else{step(-1);play()}});$('next').onclick=once(()=>{step(1);play()});
+$('ebtn').onclick=once(()=>{st.e=!st.e;build();paint()});$('gap').onclick=once(()=>{st.g=!st.g;paint()});
+$('slow').onclick=()=>{st.s=Math.max(0.5,+(st.s-0.1).toFixed(1));paint()};$('fast').onclick=()=>{st.s=Math.min(3,+(st.s+0.1).toFixed(1));paint()};
+$('tts').onclick=()=>{st.t=!st.t;halt();paint();if(run)play()};$('filt').onchange=()=>{st.f=$('filt').value;const L=idx();if(L.length&&!L.includes(st.i))go(L[0]);else build();paint()};
+$('lbtn').onclick=once(()=>{st.l=!st.l;const k=st.k;build();st.k=Math.min(k,segs.length-1);paint()});
+$('dim').onclick=()=>document.body.classList.toggle('hidectl');
+document.onkeydown=e=>{if(e.key===' '){e.preventDefault();$('play').onclick()}if(e.key==='ArrowRight')fwd(false);if(e.key==='ArrowLeft')back();if(e.key==='ArrowDown'){step(1);play()}if(e.key==='ArrowUp'){step(-1);play()}};
+let Z=st.z||(window.innerWidth<700?1.2:1);const zz=()=>{document.documentElement.style.setProperty('--z',Z);st.z=Z;save()};
+$('zin').onclick=()=>{Z=Math.min(2.2,+(Z+0.1).toFixed(2));zz()};$('zout').onclick=()=>{Z=Math.max(0.7,+(Z-0.1).toFixed(2));zz()};
+$('mor').onclick=()=>{document.body.classList.toggle('showmore')};zz();
+build();paint();
+</script></body></html>
