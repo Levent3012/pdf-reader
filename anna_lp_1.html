@@ -23,13 +23,14 @@ body.hidectl #ctl,body.hidectl #top{opacity:.08}
 #spd.more{align-self:center;color:#9ab;min-width:40px;text-align:center}
 #card.swU{animation:swU .32s ease}#card.swD{animation:swD .32s ease}@keyframes swU{0%{transform:translateY(60%);opacity:0}100%{transform:none;opacity:1}}@keyframes swD{0%{transform:translateY(-60%);opacity:0}100%{transform:none;opacity:1}}
 #lk{display:none;position:fixed;left:3vw;right:3vw;bottom:calc(70px + env(safe-area-inset-bottom));max-height:60vh;overflow:auto;z-index:50;background:#16161c;color:#eee;border:1px solid #444;border-radius:14px;padding:14px 16px;font:calc(var(--z,1)*17px)/1.45 system-ui;box-shadow:0 8px 30px #000a}#lk .lkh{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;font-size:1.15em}#lk button{background:#2a2a33;color:#fff;border:0;border-radius:8px;font-size:1em;padding:6px 12px;margin-left:6px}#lk .lkb{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}#lk .lkb a{background:#2a2a33;color:#9cf;text-decoration:none;padding:7px 12px;border-radius:8px}
+body.skim #ops>div:not(.ok){display:none}body.skim #ex{display:none}body.skim #ops>div.ok{border-color:#57e08f!important}
 </style></head><body>
 <div id="wrap">
  <div id="top"><span id="fach"></span><span id="pos"></span></div>
  <div id="card"><div id="meta"></div><div id="img"></div><div id="bd"></div><div id="q"></div><div id="ops"></div><div id="a"></div><div id="ex"></div></div>
  <div id="hint"></div><div id="bar"><div id="prog"></div></div>
  <div id="ctl">
-  <button id="prev" title="Frage zurück">⏮</button><button id="play">▶</button><button id="next" title="nächste Frage">⏭</button><button id="ebtn" title="Erklärung">💡</button><button id="lbtn" title="Lernmodus">📖</button><button id="zout">A−</button><button id="zin">A+</button><button id="mor">⋯</button>
+  <button id="prev" title="Frage zurück">⏮</button><button id="play">▶</button><button id="next" title="nächste Frage">⏭</button><button id="ebtn" title="Erklärung">💡</button><button id="lbtn" title="Lernmodus">📖</button><button id="sbtn" title="Nur richtige Antworten">⚡</button><button id="zout">A−</button><button id="zin">A+</button><button id="mor">⋯</button>
   <button id="slow" class="more">−</button><span id="spd" class="more"></span><button id="fast" class="more">+</button><button id="tts" class="more">🔊</button><select id="jump" class="more"></select><button id="dim" class="more">◐</button>
  </div>
 </div>
@@ -61,7 +62,7 @@ function paint(){if(st.k>=segs.length)st.k=segs.length-1;if(st.k<0)st.k=0;const 
  const rv=st.l||ph>=1;$('ops').classList.toggle('rev',rv);$('a').classList.toggle('on',rv);$('ex').classList.toggle('on',rv&&!!((st.e||st.l)&&D[st.i].e));$('lbtn').classList.toggle('on',!!st.l);
  document.querySelectorAll('.seg.cur').forEach(e=>{e.classList.remove('cur');e.innerHTML=esc(segs[+e.dataset.n].txt)});
  const c=el(st.k);if(c){c.classList.add('cur');c.scrollIntoView({block:'nearest',behavior:'smooth'})}
- $('spd').textContent=st.s.toFixed(1)+'×';$('tts').classList.toggle('on',st.t);$('ebtn').classList.toggle('on',!!st.e);$('ebtn').style.opacity=D[st.i].e?1:.4;
+ $('spd').textContent=st.s.toFixed(1)+'×';$('tts').classList.toggle('on',st.t);$('ebtn').classList.toggle('on',!!st.e);$('sbtn').classList.toggle('on',!!st.sk);document.body.classList.toggle('skim',!!st.sk);$('ebtn').style.opacity=D[st.i].e?1:.4;
  $('prog').style.width=((st.i+(st.k+1)/segs.length)/D.length*100)+'%';save();}
 function word(k,ci){const g=segs[k],c=el(k);if(!c||g.off<0)return;const i=ci-g.off;if(i<0||i>=g.txt.length)return;
  const m=/\S+/.exec(g.txt.slice(i));if(!m)return;const a=i+m.index,b=a+m[0].length;c.innerHTML=esc(g.txt.slice(0,a))+'<span class="w">'+esc(g.txt.slice(a,b))+'</span>'+esc(g.txt.slice(b));}
@@ -76,7 +77,7 @@ function play(){halt();const my=tok,k=st.k,g=segs[k];paint();
    setTimeout(()=>{if(my===tok)sp()},60)}catch(e){timer=setTimeout(done,dur(g.txt))}}
  else if(run)timer=setTimeout(done,dur(g.txt));}
 function nextK(){if(st.k<segs.length-1)st.k++;else{st.i=(st.i+1)%D.length;st.k=0;build();return true}return false}
-function fwd(auto){const c=segs[st.k],keep=c&&c.mute&&c.ph===2,i0=st.i;let g=0;do{nextK()}while(segs[st.k].mute&&!(keep&&st.i===i0&&segs[st.k].ph===2)&&g++<60);
+function fwd(auto){const c=segs[st.k],keep=c&&c.mute&&c.ph===2,i0=st.i;let g=0;do{nextK()}while((segs[st.k].mute&&!(keep&&st.i===i0&&segs[st.k].ph===2)||(st.sk&&segs[st.k].ph===2))&&g++<60);
  if(run||!auto)play();}
 function back(){let g=0;do{if(st.k>0)st.k--;else{st.i=(st.i-1+D.length)%D.length;build();st.k=segs.length-1;}}while(segs[st.k].mute&&g++<60);play();}
 function toQ(d){st.i=(st.i+d+D.length)%D.length;st.k=0;build();while(segs[st.k].mute&&st.k<segs.length-1)st.k++;play();}
@@ -122,13 +123,14 @@ $('wrap').onclick=e=>{if(e.target.closest('#ctl'))return;const n=Date.now();
  C.addEventListener('animationend',()=>C.classList.remove('swU','swD'));})();
 $('play').onclick=once(()=>run?stop():start());
 $('prev').onclick=once(()=>{const f=segs.findIndex(g=>!g.mute);if(st.k>f){st.k=f;play()}else toQ(-1)});$('next').onclick=once(()=>toQ(1));
+$('sbtn').onclick=once(()=>{st.sk=!st.sk;paint();if(st.sk&&segs[st.k].ph===2)fwd(false)});
 $('ebtn').onclick=once(()=>{const cur=segs[st.k];if(cur&&cur.ph===2&&st.e){st.e=false;build();st.k=Math.min(st.k,segs.length-1);paint();play();return}
  if(!D[st.i].e){hint('–','r');return}st.e=true;build();const f=segs.findIndex(g=>g.ph===2);if(f>=0){st.k=f;play()}else paint()});
 $('slow').onclick=()=>{st.s=Math.max(0.5,+(st.s-0.1).toFixed(1));paint()};$('fast').onclick=()=>{st.s=Math.min(3,+(st.s+0.1).toFixed(1));paint()};
 $('tts').onclick=()=>{st.t=!st.t;halt();paint();if(run)play()};$('jump').onchange=()=>{st.i=+$('jump').value;st.k=0;build();play()};
 $('lbtn').onclick=once(()=>{st.l=!st.l;const k=st.k;build();st.k=Math.min(k,segs.length-1);paint()});
 $('dim').onclick=()=>document.body.classList.toggle('hidectl');
-document.onkeydown=e=>{if(e.key===' '){e.preventDefault();$('play').onclick()}if(e.key==='ArrowRight')fwd(false);if(e.key==='ArrowLeft')back();if(e.key==='ArrowDown')toQ(1);if(e.key==='ArrowUp')toQ(-1)};
+document.onkeydown=e=>{if(e.key===' '){e.preventDefault();$('play').onclick()}if(e.key==='ArrowRight'){e.preventDefault();toQ(1)}if(e.key==='ArrowLeft'){e.preventDefault();toQ(-1)}if(e.key==='ArrowDown'){e.preventDefault();fwd(false)}if(e.key==='ArrowUp'){e.preventDefault();back()}};
 let Z=st.z||(window.innerWidth<700?1.2:1);const zz=()=>{document.documentElement.style.setProperty('--z',Z);st.z=Z;save()};
 $('zin').onclick=()=>{Z=Math.min(2.2,+(Z+0.1).toFixed(2));zz()};$('zout').onclick=()=>{Z=Math.max(0.7,+(Z-0.1).toFixed(2));zz()};
 $('mor').onclick=()=>{document.body.classList.toggle('showmore')};zz();
