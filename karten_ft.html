@@ -2,8 +2,8 @@
 <style>
 :root{--z:1}*{box-sizing:border-box}html,body{margin:0;height:100%;background:#000;color:#eee;font-family:system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent}
 #top{display:flex;gap:8px;align-items:center;padding:max(10px,env(safe-area-inset-top)) 12px 6px;font-size:15px;color:#999}
-#top select,#top button{background:#1c1c22;color:#eee;border:1px solid #333;border-radius:9px;padding:7px 10px;font-size:15px}
-#top .sp{flex:1}
+#top select,#top .on{background:#2d6a43}#top button{background:#1c1c22;color:#eee;border:1px solid #333;border-radius:9px;padding:7px 10px;font-size:15px}
+#top .sp{flex:1}#top button.on{background:#2d6a43}#top{gap:5px!important;padding-left:8px!important;padding-right:8px!important}#top button,#top select{padding:7px 8px!important}
 #card{position:absolute;top:58px;bottom:76px;left:0;right:0;overflow:auto;padding:6px 16px 20px}
 h2{margin:4px 0 6px;font-size:calc(var(--z)*20px);color:#9cf}
 .fall{color:#aaa;font-size:calc(var(--z)*15px);margin-bottom:6px}
@@ -19,7 +19,7 @@ h2{margin:4px 0 6px;font-size:calc(var(--z)*20px);color:#9cf}
 #card.swU{animation:swU .3s ease}@keyframes swU{0%{transform:translateY(50%);opacity:0}100%{transform:none;opacity:1}}
 #fbar{display:none;position:fixed;left:0;right:0;bottom:calc(62px + env(safe-area-inset-bottom));background:#111;border-top:1px solid #333;padding:8px 14px;align-items:center;gap:12px;color:#ddd;z-index:5}body.flash #fbar{display:flex}#fbar input{flex:1;height:34px}body.flash #card{bottom:124px}body.flash .pt small{display:none}
 </style></head><body>
-<div id="top"><select id="set"><option value="paed">Pädiatrie (72)</option><option value="meq">MEQ (35)</option></select><span id="pos"></span><span class="sp"></span><button id="only">nur ✗</button><button id="zo">A−</button><button id="zi">A+</button></div>
+<div id="top"><select id="set"><option value="paed">Pädiatrie (72)</option><option value="meq">MEQ (35)</option></select><span id="pos"></span><span class="sp"></span><button id="only">nur ✗</button><button id="lng" title="Langtext mitlesen">📝</button><select id="rate"><option>0.8</option><option>1.0</option><option>1.2</option><option>1.4</option><option>1.6</option><option>1.8</option><option>2.0</option><option>2.5</option></select><button id="zo">A−</button><button id="zi">A+</button></div>
 <div id="card"></div>
 <div id="fbar"><span>⏩</span><input id="fsp" type="range" min="0" max="100" step="1"><b id="fsl"></b></div>
 <div id="bar"><button id="prev">⏮</button><button id="play">▶</button><button id="next">⏭</button><button id="ok">✓</button><button id="no">✗</button><button id="tts" class="on">🔊</button><button id="fl">⏩</button></div>
@@ -32,18 +32,18 @@ const L=()=>ALL[st.set],idx=()=>{const l=L().map((x,i)=>i);return st.only?l.filt
 const E=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 function show(anim){const x=L()[st.i[st.set]];if(!x)return;lv=-1;
  $('card').innerHTML='<h2>'+E(x.t)+'</h2>'+(x.f?'<div class="fall">'+E(x.f)+'</div>':'')+'<div class="q">'+E(x.q)+'</div>'+(x.k?'<div class="k">'+E(x.k)+' Punkte</div>':'')+x.p.map((p,j)=>'<div class="pt" data-j="'+j+'"><b>'+(j+1)+'. '+E(p[0])+'</b>'+(p[1]!==p[0]?'<small>'+E(p[1])+'</small>':'')+'</div>').join('')+(x.w?'<div class="w">💡 '+E(x.w)+'</div>':'');
- const I=idx();$('pos').textContent=(I.indexOf(st.i[st.set])+1)+' / '+I.length;$('set').value=st.set;$('only').classList.toggle('on',st.only);$('tts').classList.toggle('on',st.t);
+ const I=idx();$('pos').textContent=(I.indexOf(st.i[st.set])+1)+' / '+I.length;$('set').value=st.set;$('only').classList.toggle('on',st.only);$('lng').classList.toggle('on',!!st.lng);$('rate').value=(+(st.rate||1.2)).toFixed(1);$('tts').classList.toggle('on',st.t);
  const r=st.r[st.set+st.i[st.set]];$('ok').classList.toggle('on',r===1);$('no').classList.toggle('on',r===0);
  document.documentElement.style.setProperty('--z',st.z);$('card').scrollTop=0;
  if(anim){const C=$('card');C.classList.remove('swU');void C.offsetWidth;C.classList.add('swU')}save()}
 function say(t,cb){tok++;const my=tok;try{speechSynthesis.cancel()}catch(e){}if(!st.t||!t){if(cb)timer=setTimeout(()=>{if(my===tok)cb()},run?Math.max(900,t.length*45):0);return}
- const u=new SpeechSynthesisUtterance(t);u.lang='de-DE';u.rate=1.1;u.onend=u.onerror=()=>{if(my===tok&&cb)cb()};speechSynthesis.speak(u)}
+ const u=new SpeechSynthesisUtterance(t);u.lang='de-DE';u.rate=+(st.rate||1.2);u.onend=u.onerror=()=>{if(my===tok&&cb)cb()};speechSynthesis.speak(u)}
 function light(j){const x=L()[st.i[st.set]];document.querySelectorAll('.pt').forEach(e=>e.classList.remove('cur'));
  if(j>=x.p.length){document.querySelector('.w')&&document.querySelector('.w').classList.add('on');lv=j;return false}
  const e=document.querySelector('.pt[data-j="'+j+'"]');e.classList.add('on','cur');e.scrollIntoView({block:'nearest',behavior:'smooth'});lv=j;return true}
 function step(){const x=L()[st.i[st.set]];
  if(lv===-1){lv=-0.5;say(x.q,()=>{if(run)timer=setTimeout(step,700)});return}
- const j=Math.floor(lv)+1;if(j<x.p.length){light(j);say(x.p[j][0],()=>{if(run)timer=setTimeout(step,350)})}
+ const j=Math.floor(lv)+1;if(j<x.p.length){light(j);say(st.lng?x.p[j][1]:x.p[j][0],()=>{if(run)timer=setTimeout(step,350)})}
  else{light(j);if(run)timer=setTimeout(()=>go(1),900)}}
 function go(d){clearTimeout(timer);tok++;try{speechSynthesis.cancel()}catch(e){}const I=idx();if(!I.length)return;let p=I.indexOf(st.i[st.set]);p=(p+d+I.length)%I.length;st.i[st.set]=I[p];show(true);if(run)timer=setTimeout(step,300)}
 function stop(){run=false;clearTimeout(timer);tok++;try{speechSynthesis.cancel()}catch(e){}$('play').textContent='▶';$('play').classList.remove('on')}
@@ -51,6 +51,7 @@ $('play').onclick=()=>{if(run)return stop();run=true;$('play').textContent='❚�
 $('next').onclick=()=>go(1);$('prev').onclick=()=>go(-1);
 $('ok').onclick=()=>{st.r[st.set+st.i[st.set]]=1;save();go(1)};$('no').onclick=()=>{st.r[st.set+st.i[st.set]]=0;save();go(1)};
 $('only').onclick=()=>{st.only=!st.only;const I=idx();if(I.length&&!I.includes(st.i[st.set]))st.i[st.set]=I[0];show()};
+$('lng').onclick=()=>{st.lng=!st.lng;show()};$('rate').onchange=()=>{st.rate=+$('rate').value;save()};
 $('set').onchange=()=>{stop();st.set=$('set').value;show(true)};$('tts').onclick=()=>{st.t=!st.t;show()};
 $('zi').onclick=()=>{st.z=Math.min(2,+(st.z+0.1).toFixed(1));show()};$('zo').onclick=()=>{st.z=Math.max(0.7,+(st.z-0.1).toFixed(1));show()};
 $('card').onclick=e=>{const p=e.target.closest('.pt');if(p&&p.classList.contains('on')){const x=L()[st.i[st.set]];say(x.p[+p.dataset.j][1]);return}if(!run)step()};
