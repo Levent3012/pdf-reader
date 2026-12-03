@@ -41,6 +41,7 @@ body.hidectl #ctl,body.hidectl #top{opacity:.08}
 @media(min-width:600px){#ctl{justify-content:center!important}}
 #spd.more{align-self:center;color:#9ab;min-width:40px;text-align:center}
 #card.swU{animation:swU .32s ease}#card.swD{animation:swD .32s ease}@keyframes swU{0%{transform:translateY(60%);opacity:0}100%{transform:none;opacity:1}}@keyframes swD{0%{transform:translateY(-60%);opacity:0}100%{transform:none;opacity:1}}
+#lk{display:none;position:fixed;left:3vw;right:3vw;bottom:calc(70px + env(safe-area-inset-bottom));max-height:60vh;overflow:auto;z-index:50;background:#16161c;color:#eee;border:1px solid #444;border-radius:14px;padding:14px 16px;font:calc(var(--z,1)*17px)/1.45 system-ui;box-shadow:0 8px 30px #000a}#lk .lkh{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;font-size:1.15em}#lk button{background:#2a2a33;color:#fff;border:0;border-radius:8px;font-size:1em;padding:6px 12px;margin-left:6px}#lk .lkb{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}#lk .lkb a{background:#2a2a33;color:#9cf;text-decoration:none;padding:7px 12px;border-radius:8px}
 </style></head><body>
 <div id="wrap">
  <div id="top"><span id="ttl"></span><span id="pos"></span></div>
@@ -127,11 +128,22 @@ let lastTap=0;const once=f=>e=>{const n=Date.now();if(n-lastTap<300)return;lastT
 function hint(s,side){const h=$('hint');h.textContent=s;h.className=side+' on';clearTimeout(h._t);h._t=setTimeout(()=>h.className=side,350)}
 $('r1').onclick=once(e=>{e.stopPropagation();rate(1)});$('r0').onclick=once(e=>{e.stopPropagation();rate(0)});
 let _lt=0,_lx=0,_ly=0;
+function lookup(w){let p=document.getElementById('lk');if(!p){p=document.createElement('div');p.id='lk';document.body.appendChild(p);
+ p.addEventListener('click',e=>{e.stopPropagation();const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a;
+  if(a==='x'){p.style.display='none';try{speechSynthesis.cancel()}catch(_){}paint()}
+  if(a==='say'){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(p.dataset.t||'');u.lang='de-DE';u.rate=Math.min(2,st.s);speechSynthesis.speak(u)}catch(_){}}})}
+ const q=encodeURIComponent(w),E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+ const links='<div class="lkb"><a target="_blank" rel="noopener" href="https://flexikon.doccheck.com/de/Spezial:Suche?q='+q+'">DocCheck</a><a target="_blank" rel="noopener" href="https://de.wikipedia.org/w/index.php?search='+q+'">Wikipedia</a><a target="_blank" rel="noopener" href="https://www.google.com/search?q='+q+'+Medizin">Google</a></div>';
+ p.innerHTML='<div class="lkh"><b>'+E(w)+'</b><span><button data-a="say">🔊</button><button data-a="x">✕</button></span></div><div class="lkt">Suche …</div>'+links;p.style.display='block';p.dataset.t='';
+ fetch('https://de.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch='+q+'&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&exsentences=4&redirects=1&format=json&origin=*')
+ .then(r=>r.json()).then(j=>{const pg=j.query&&Object.values(j.query.pages)[0];if(!pg||!pg.extract){p.querySelector('.lkt').textContent='Nichts gefunden – probier die Links unten.';return}
+  const t=pg.extract.replace(/\s*\([^()]*\)/g,'').replace(/\s+/g,' ').trim();p.dataset.t=pg.title+'. '+t;
+  p.querySelector('.lkh b').textContent=pg.title;p.querySelector('.lkt').textContent=t}).catch(()=>{p.querySelector('.lkt').textContent='Keine Verbindung – probier die Links unten.'})}
 function sayWord(x,y){let node,off;if(document.caretRangeFromPoint){const r=document.caretRangeFromPoint(x,y);if(!r)return false;node=r.startContainer;off=r.startOffset}else if(document.caretPositionFromPoint){const p=document.caretPositionFromPoint(x,y);if(!p)return false;node=p.offsetNode;off=p.offset}
  if(!node||node.nodeType!==3)return false;const s=node.textContent;let a=off,b=off;const W=/[\wÄÖÜäöüß%,.\-\/]/;while(a>0&&W.test(s[a-1]))a--;while(b<s.length&&W.test(s[b]))b++;
  let w=s.slice(a,b).replace(/^[,.\-\/]+|[,.\-\/]+$/g,'');if(!w)return false;a=s.indexOf(w,a);b=a+w.length;
  halt();try{const rg=document.createRange();rg.setStart(node,a);rg.setEnd(node,b);const sp=document.createElement('span');sp.className='w';rg.surroundContents(sp);
-  const u=new SpeechSynthesisUtterance(w);u.lang='de-DE';u.rate=Math.min(2,st.s);u.onend=u.onerror=()=>{try{paint()}catch(_){}};speechSynthesis.speak(u);if(run)stop()}catch(_){}
+  if(run)stop();lookup(w)}catch(_){lookup(w)}
  return true}
 $('wrap').onclick=e=>{if(e.target.closest('#ctl'))return;const n=Date.now();
  if(n-_lt<400&&Math.abs(e.clientX-_lx)<40&&Math.abs(e.clientY-_ly)<40){_lt=0;if(sayWord(e.clientX,e.clientY))return}
