@@ -31,7 +31,7 @@ body.skim #ops>div:not(.ok){display:none}body.skim #ex{display:none}body.skim #o
  <div id="top"><span id="fach"></span><span id="pos"></span></div>
  <div id="card"><div id="meta"></div><div id="img"></div><div id="bd"></div><div id="q"></div><div id="ops"></div><div id="a"></div><div id="ex"></div></div>
  <div id="hint"></div><div id="bar"><div id="prog"></div></div>
- <div id="fbar"><span>⏩</span><input id="fsp" type="range" min="0.3" max="6" step="0.1"><b id="fsl"></b></div>
+ <div id="fbar"><span>⏩</span><input id="fsp" type="range" min="0" max="100" step="1"><b id="fsl"></b></div>
 <div id="ctl">
   <button id="prev" title="Frage zurück">⏮</button><button id="play">▶</button><button id="next" title="nächste Frage">⏭</button><button id="ebtn" title="Erklärung">💡</button><button id="lbtn" title="Lernmodus">📖</button><button id="sbtn" title="Nur richtige Antworten">⚡</button><button id="fbtn" title="Flash: automatisch durchblättern">⏩</button><button id="zout">A−</button><button id="zin">A+</button><button id="mor">⋯</button>
   <button id="slow" class="more">−</button><span id="spd" class="more"></span><button id="fast" class="more">+</button><button id="tts" class="more">🔊</button><select id="jump" class="more"></select><button id="dim" class="more">◐</button>
@@ -127,10 +127,10 @@ $('wrap').onclick=e=>{if(e.target.closest('#ctl'))return;const n=Date.now();
 $('play').onclick=once(()=>run?stop():start());
 $('prev').onclick=once(()=>{const f=segs.findIndex(g=>!g.mute);if(st.k>f){st.k=f;play()}else toQ(-1)});$('next').onclick=once(()=>toQ(1));
 
-let ftm=null;const flStep=()=>{st.i=(st.i+1)%D.length;st.k=0;build();const a=segs.map((g,i)=>g.ph===1?i:-1).filter(i=>i>=0);st.k=a.length?a[a.length-1]:0;paint();ftm=setTimeout(flStep,(st.fs||1.5)*1000)};
+let ftm=null;const r2f=r=>+(0.03*Math.pow(200,r/100)).toFixed(3),f2r=f=>Math.round(100*Math.log(f/0.03)/Math.log(200)),lab=f=>f<1?Math.round(f*1000)+' ms':f.toFixed(1)+' s';const flStep=()=>{st.i=(st.i+1)%D.length;st.k=0;build();const a=segs.map((g,i)=>g.ph===1?i:-1).filter(i=>i>=0);st.k=a.length?a[a.length-1]:0;paint();ftm=setTimeout(flStep,(st.fs||1.5)*1000)};
 const flOff=()=>{clearTimeout(ftm);ftm=null;document.body.classList.remove('flash');$('fbtn').classList.remove('on')};
-$('fbtn').onclick=e=>{e.stopPropagation();if(ftm){flOff();return}try{stop()}catch(_){}try{speechSynthesis.cancel()}catch(_){}document.body.classList.add('flash');$('fbtn').classList.add('on');$('fsp').value=st.fs||1.5;$('fsl').textContent=(+$('fsp').value).toFixed(1)+' s';ftm=setTimeout(flStep,300)};
-$('fsp').oninput=()=>{st.fs=+$('fsp').value;$('fsl').textContent=st.fs.toFixed(1)+' s';try{localStorage.setItem(K,JSON.stringify(st))}catch(_){}};
+$('fbtn').onclick=e=>{e.stopPropagation();if(ftm){flOff();return}try{stop()}catch(_){}try{speechSynthesis.cancel()}catch(_){}document.body.classList.add('flash');$('fbtn').classList.add('on');$('fsp').value=f2r(st.fs||1.5);$('fsl').textContent=lab(st.fs||1.5);ftm=setTimeout(flStep,300)};
+$('fsp').oninput=()=>{st.fs=r2f(+$('fsp').value);$('fsl').textContent=lab(st.fs);try{localStorage.setItem(K,JSON.stringify(st))}catch(_){}};
 $('fbar').addEventListener('click',e=>e.stopPropagation());$('fbar').addEventListener('touchstart',e=>e.stopPropagation(),{passive:true});$('fbar').addEventListener('touchend',e=>e.stopPropagation(),{passive:true});
 $('sbtn').onclick=once(()=>{st.sk=!st.sk;paint();if(st.sk&&segs[st.k].ph===2)fwd(false)});
 $('ebtn').onclick=once(()=>{const cur=segs[st.k];if(cur&&cur.ph===2&&st.e){st.e=false;build();st.k=Math.min(st.k,segs.length-1);paint();play();return}

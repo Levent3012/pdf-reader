@@ -24,13 +24,16 @@ body.hidectl #ctl,body.hidectl #top{opacity:.08}
 #card.swU{animation:swU .32s ease}#card.swD{animation:swD .32s ease}@keyframes swU{0%{transform:translateY(60%);opacity:0}100%{transform:none;opacity:1}}@keyframes swD{0%{transform:translateY(-60%);opacity:0}100%{transform:none;opacity:1}}
 #lk{display:none;position:fixed;left:3vw;right:3vw;bottom:calc(70px + env(safe-area-inset-bottom));max-height:60vh;overflow:auto;z-index:50;background:#16161c;color:#eee;border:1px solid #444;border-radius:14px;padding:14px 16px;font:calc(var(--z,1)*17px)/1.45 system-ui;box-shadow:0 8px 30px #000a}#lk .lkh{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;font-size:1.15em}#lk button{background:#2a2a33;color:#fff;border:0;border-radius:8px;font-size:1em;padding:6px 12px;margin-left:6px}#lk .lkb{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}#lk .lkb a{background:#2a2a33;color:#9cf;text-decoration:none;padding:7px 12px;border-radius:8px}
 body.skim #ops>div:not(.ok){display:none}body.skim #ex{display:none}body.skim #ops>div.ok{border-color:#57e08f!important}
+#fbar{display:none;position:fixed;left:0;right:0;bottom:calc(64px + env(safe-area-inset-bottom));z-index:40;background:#111;border-top:1px solid #333;padding:8px 14px;align-items:center;gap:12px;color:#ddd;font:16px system-ui}body.flash #fbar{display:flex}#fbar input{flex:1;height:34px}body.flash #ops>div:not(.ok){display:none}body.flash #ex{display:none}
+@media(max-width:430px){#ctl button{padding:8px 8px!important;min-width:36px!important;font-size:15px!important}}
 </style></head><body>
 <div id="wrap">
  <div id="top"><span id="fach"></span><span id="pos"></span></div>
  <div id="card"><div id="meta"></div><div id="img"></div><div id="bd"></div><div id="q"></div><div id="ops"></div><div id="a"></div><div id="ex"></div></div>
  <div id="hint"></div><div id="bar"><div id="prog"></div></div>
- <div id="ctl">
-  <button id="prev" title="Frage zurück">⏮</button><button id="play">▶</button><button id="next" title="nächste Frage">⏭</button><button id="ebtn" title="Erklärung">💡</button><button id="lbtn" title="Lernmodus">📖</button><button id="sbtn" title="Nur richtige Antworten">⚡</button><button id="zout">A−</button><button id="zin">A+</button><button id="mor">⋯</button>
+ <div id="fbar"><span>⏩</span><input id="fsp" type="range" min="0.3" max="6" step="0.1"><b id="fsl"></b></div>
+<div id="ctl">
+  <button id="prev" title="Frage zurück">⏮</button><button id="play">▶</button><button id="next" title="nächste Frage">⏭</button><button id="ebtn" title="Erklärung">💡</button><button id="lbtn" title="Lernmodus">📖</button><button id="sbtn" title="Nur richtige Antworten">⚡</button><button id="fbtn" title="Flash: automatisch durchblättern">⏩</button><button id="zout">A−</button><button id="zin">A+</button><button id="mor">⋯</button>
   <button id="slow" class="more">−</button><span id="spd" class="more"></span><button id="fast" class="more">+</button><button id="tts" class="more">🔊</button><select id="jump" class="more"></select><button id="dim" class="more">◐</button>
  </div>
 </div>
@@ -123,6 +126,12 @@ $('wrap').onclick=e=>{if(e.target.closest('#ctl'))return;const n=Date.now();
  C.addEventListener('animationend',()=>C.classList.remove('swU','swD'));})();
 $('play').onclick=once(()=>run?stop():start());
 $('prev').onclick=once(()=>{const f=segs.findIndex(g=>!g.mute);if(st.k>f){st.k=f;play()}else toQ(-1)});$('next').onclick=once(()=>toQ(1));
+
+let ftm=null;const flStep=()=>{st.i=(st.i+1)%D.length;st.k=0;build();const a=segs.map((g,i)=>g.ph===1?i:-1).filter(i=>i>=0);st.k=a.length?a[a.length-1]:0;paint();ftm=setTimeout(flStep,(st.fs||1.5)*1000)};
+const flOff=()=>{clearTimeout(ftm);ftm=null;document.body.classList.remove('flash');$('fbtn').classList.remove('on')};
+$('fbtn').onclick=e=>{e.stopPropagation();if(ftm){flOff();return}try{stop()}catch(_){}try{speechSynthesis.cancel()}catch(_){}document.body.classList.add('flash');$('fbtn').classList.add('on');$('fsp').value=st.fs||1.5;$('fsl').textContent=(+$('fsp').value).toFixed(1)+' s';ftm=setTimeout(flStep,300)};
+$('fsp').oninput=()=>{st.fs=+$('fsp').value;$('fsl').textContent=st.fs.toFixed(1)+' s';try{localStorage.setItem(K,JSON.stringify(st))}catch(_){}};
+$('fbar').addEventListener('click',e=>e.stopPropagation());$('fbar').addEventListener('touchstart',e=>e.stopPropagation(),{passive:true});$('fbar').addEventListener('touchend',e=>e.stopPropagation(),{passive:true});
 $('sbtn').onclick=once(()=>{st.sk=!st.sk;paint();if(st.sk&&segs[st.k].ph===2)fwd(false)});
 $('ebtn').onclick=once(()=>{const cur=segs[st.k];if(cur&&cur.ph===2&&st.e){st.e=false;build();st.k=Math.min(st.k,segs.length-1);paint();play();return}
  if(!D[st.i].e){hint('–','r');return}st.e=true;build();const f=segs.findIndex(g=>g.ph===2);if(f>=0){st.k=f;play()}else paint()});
